@@ -549,21 +549,7 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		if stream.upstreamErrType != "" {
 			break
 		}
-		var restored [2][]byte
-		n := 1
-		if toolNameRestorer == nil {
-			restored[0] = streamEventBytes(payload)
-		} else {
-			n = toolNameRestorer.restoreInto(streamEventBytes(payload), &restored)
-		}
-		for _, data := range restored[:n] {
-			var rewritten apicompat.AnthropicStreamEvent
-			if err := json.Unmarshal(data, &rewritten); err != nil {
-				stream.conversionErr = fmt.Errorf("decode restored anthropic %s event: %w", event.Type, err)
-				break
-			}
-			processAnthropicEvent(&rewritten)
-		}
+		stream.dispatchRestoredEvent(toolNameRestorer, event, payload, processAnthropicEvent)
 		if stream.conversionErr != nil {
 			break
 		}

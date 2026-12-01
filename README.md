@@ -238,6 +238,7 @@ Sub2API is an AI API gateway platform designed to distribute and manage API quot
   - Upstream now provides model catalog cache rechecks to avoid duplicate concurrent fetches; cache isolation and expiry behavior are unchanged.
 - **Concurrency Control** - Per-user and per-account concurrency limits
   - Anthropic streams converted to Chat Completions or Responses keep a total cleanup deadline after disconnects, even while upstream pings continue, and bill recovered usage to the actual selected group. Explicit upstream error events are not billed; malformed SSE or conversion failures still terminate the stream instead of appearing successful.
+  - Both conversions restore tool names split across events, including events with multiple SSE `data` lines.
   - When a heartbeat write fails while converting an Anthropic stream to Chat Completions, downstream writes stop and upstream usage is collected within a bounded drain period.
   - Antigravity streams start bounded cleanup when a pre-content keepalive fails to reach the client, even if the upstream keeps sending pings.
 - **Rate Limiting** - Configurable request and token rate limits

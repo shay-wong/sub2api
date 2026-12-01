@@ -2,6 +2,7 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -197,6 +198,32 @@ func (st *anthropicCompatStream) nextEvent() (*apicompat.AnthropicStreamEvent, s
 		}
 		if !open {
 			return nil, "", false
+		}
+	}
+}
+
+// Keep the validated event when the tool-name restorer returns its original frame.
+func (st *anthropicCompatStream) dispatchRestoredEvent(restorer *toolNameStreamRestorer, event *apicompat.AnthropicStreamEvent, payload string, emit func(*apicompat.AnthropicStreamEvent)) {
+	if restorer == nil {
+		emit(event)
+		return
+	}
+	raw := streamEventBytes(payload)
+	var restored [2][]byte
+	n := restorer.restoreInto(raw, &restored)
+	for _, data := range restored[:n] {
+		if bytes.Equal(data, raw) {
+			emit(event)
+		} else {
+			var rewritten apicompat.AnthropicStreamEvent
+			if err := json.Unmarshal(data, &rewritten); err != nil {
+				st.conversionErr = fmt.Errorf("decode restored anthropic %s event: %w", event.Type, err)
+				return
+			}
+			emit(&rewritten)
+		}
+		if st.conversionErr != nil {
+			return
 		}
 	}
 }
