@@ -316,7 +316,7 @@ func TestRestrictedAdminProxyCollectionsUseDirectBindings(t *testing.T) {
 	adminSvc := newStubAdminService()
 	adminSvc.proxies = []service.Proxy{
 		{ID: 10, Name: "hidden", Status: service.StatusActive},
-		{ID: 20, Name: "visible", Status: service.StatusActive},
+		{ID: 20, Name: "visible", Status: service.StatusActive, Username: "secret-user", Password: "secret-pass"},
 	}
 	scope := service.AdminResourceScope{
 		Mode:       service.AdminResourceScopeRestricted,
@@ -350,12 +350,34 @@ func TestRestrictedAdminProxyCollectionsUseDirectBindings(t *testing.T) {
 	require.Equal(t, http.StatusOK, optionsRec.Code)
 	require.NotContains(t, optionsRec.Body.String(), "hidden")
 	require.Contains(t, optionsRec.Body.String(), "visible")
+	require.NotContains(t, optionsRec.Body.String(), "account_count")
+	require.NotContains(t, optionsRec.Body.String(), "username")
+	require.NotContains(t, optionsRec.Body.String(), "password")
 
 	accountsRec := httptest.NewRecorder()
 	router.ServeHTTP(accountsRec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/proxies/20/accounts", nil))
 	require.Equal(t, http.StatusOK, accountsRec.Code)
 	require.NotContains(t, accountsRec.Body.String(), "hidden-account")
 	require.Contains(t, accountsRec.Body.String(), "visible-account")
+}
+
+func TestSuperAdminAccountProxyOptionsExposeCountsWithoutCredentials(t *testing.T) {
+	adminSvc := newStubAdminService()
+	adminSvc.proxyCounts = []service.ProxyWithAccountCount{
+		{Proxy: service.Proxy{ID: 10, Username: "secret-user", Password: "secret-pass"}, AccountCount: 0},
+		{Proxy: service.Proxy{ID: 20}, AccountCount: 7},
+	}
+	handler := NewAccountHandler(adminSvc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/proxy-options", nil)
+	c.Set(string(middleware.ContextKeyUserRole), service.RoleSuperAdmin)
+	handler.GetProxyOptions(c)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"account_count":0`)
+	require.Contains(t, rec.Body.String(), `"account_count":7`)
+	require.NotContains(t, rec.Body.String(), "username")
+	require.NotContains(t, rec.Body.String(), "password")
 }
 
 type scopedProxyAccountsAdminService struct {

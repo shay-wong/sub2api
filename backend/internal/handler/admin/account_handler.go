@@ -29,6 +29,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -961,6 +962,22 @@ func (h *AccountHandler) GetProxyOptions(c *gin.Context) {
 	scope, scopeErr := resolveAdminAccessScope(c, h.permissionService)
 	if scopeErr != nil {
 		response.ErrorFrom(c, scopeErr)
+		return
+	}
+	role, _ := middleware.GetUserRoleFromContext(c)
+	if service.RoleIsSuperAdmin(role) {
+		proxies, err := h.adminService.GetAllProxiesWithAccountCount(c.Request.Context())
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		out := make([]dto.ProxyOption, 0, len(proxies))
+		for i := range proxies {
+			option := dto.ProxyOptionFromService(&proxies[i].Proxy)
+			option.AccountCount = &proxies[i].AccountCount
+			out = append(out, *option)
+		}
+		response.Success(c, out)
 		return
 	}
 	proxies, err := h.adminService.GetAccountProxyOptions(c.Request.Context())

@@ -462,6 +462,7 @@ type Proxy struct {
 }
 
 type ProxyOption struct {
+	AccountCount   *int64     `json:"account_count,omitempty"`
 	ID             int64      `json:"id"`
 	Name           string     `json:"name"`
 	Protocol       string     `json:"protocol"`

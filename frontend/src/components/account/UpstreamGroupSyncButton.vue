@@ -1,6 +1,7 @@
 <template>
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
     <button
+      v-if="authStore.isAdmin"
       type="button"
       class="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400"
       :disabled="!source || loading"
@@ -27,6 +28,7 @@ import type { UpstreamGroupSource } from '@/api/admin/accounts'
 import Icon from '@/components/icons/Icon.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ source: UpstreamGroupSource | null; allowAuto?: boolean }>()
 const auto = defineModel<boolean>('auto', { default: false })
@@ -34,6 +36,7 @@ const name = defineModel<string>('name', { required: true })
 const notes = defineModel<string>('notes', { required: true })
 const { t } = useI18n()
 const appStore = useAppStore()
+const authStore = useAuthStore()
 const loading = ref(false)
 let request: AbortController | undefined
 watch(() => props.source, () => request?.abort())

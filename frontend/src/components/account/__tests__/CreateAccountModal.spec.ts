@@ -238,10 +238,12 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
-  it('creates an API key account with group sync only after opt-in', async () => {
+  it('lets an account operator enable automatic group sync while hiding manual preview', async () => {
+    authStoreMock.isAdmin = false
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
     await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.text()).not.toContain('admin.accounts.upstreamBilling.syncGroup')
     await wrapper.get('[data-tour="account-form-name"]').setValue('local')
     await wrapper.get('form input[type="password"]').setValue('synthetic-key')
     const group = wrapper.get('[data-testid="upstream-billing-group-sync"]')

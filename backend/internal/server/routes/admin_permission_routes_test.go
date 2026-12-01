@@ -377,6 +377,35 @@ func TestOllamaCloudUsageManagementRemainsSuperAdminOnly(t *testing.T) {
 	}
 }
 
+func TestUpstreamGroupPreviewRequiresSuperAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	account := &adminhandler.AccountHandler{}
+	account.SetUpstreamBillingProbeService(service.NewUpstreamBillingProbeService(nil, nil, nil))
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{service.RoleAdmin, http.StatusForbidden},
+		{service.RoleSuperAdmin, http.StatusBadRequest},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			router := gin.New()
+			registerAdminRoutesForPermissionTest(router.Group("/api/v1"),
+				&handler.Handlers{Admin: &handler.AdminHandlers{Account: account}},
+				adminAuthForPermissionTest(tc.role, service.AdminPermissionAccountsWrite), nil)
+			// A super admin reaches the handler, which rejects mixing a stored account and draft proxy.
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/upstream-billing-probe/group-preview", strings.NewReader(`{"account_id":7,"proxy_id":8}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, tc.want, rec.Code)
+			if tc.role == service.RoleSuperAdmin {
+				require.Contains(t, rec.Body.String(), "Use either a saved account or draft credentials")
+			}
+		})
+	}
+}
+
 type apiKeyRouteAdminServiceStub struct {
 	service.AdminService
 	updatedKeyID   int64
