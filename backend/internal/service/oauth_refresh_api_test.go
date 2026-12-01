@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -682,45 +683,52 @@ func TestRefreshIfNeeded_RequestPathDBRereadMissingGrokRefreshCredentialReturnsP
 }
 
 func TestRefreshIfNeeded_LateGrokSuccessAfterDeadlineCompletesCAS(t *testing.T) {
-	account := &Account{
-		ID: 85, Platform: PlatformGrok, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
-		Credentials: map[string]any{"access_token": "old-access", "refresh_token": "old-refresh"},
-	}
-	repo := &refreshAPIAccountRepo{account: account}
-	executor := &refreshAPIExecutorStub{
-		needsRefresh: true,
-		credentials:  map[string]any{"access_token": "late-token"},
-		delay:        30 * time.Millisecond,
-	}
-	api := NewOAuthRefreshAPI(repo, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		account := &Account{
+			ID: 85, Platform: PlatformGrok, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{"access_token": "old-access", "refresh_token": "old-refresh"},
+		}
+		repo := &refreshAPIAccountRepo{account: account}
+		executor := &refreshAPIExecutorStub{
+			needsRefresh: true,
+			credentials:  map[string]any{"access_token": "late-token"},
+			delay:        30 * time.Millisecond,
+		}
+		api := NewOAuthRefreshAPI(repo, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
 
-	result, err := api.RefreshIfNeeded(ctx, account, executor, time.Hour)
+		result, err := api.RefreshIfNeeded(ctx, account, executor, time.Hour)
 
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.True(t, result.Refreshed)
-	require.Equal(t, 1, repo.updateCredentialsCalls, "a consumed Grok refresh token must reach the exact-state CAS")
-	require.Equal(t, "late-token", result.Account.GetGrokAccessToken())
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		require.Equal(t, 1, executor.refreshCalls, "the deadline must expire during the provider call")
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.True(t, result.Refreshed)
+		require.Equal(t, 1, repo.updateCredentialsCalls, "a consumed Grok refresh token must reach the exact-state CAS")
+		require.Equal(t, "late-token", result.Account.GetGrokAccessToken())
+	})
 }
 
 func TestRefreshIfNeeded_LateNonGrokSuccessStillHonorsDeadline(t *testing.T) {
-	account := &Account{ID: 89, Platform: PlatformGemini, Type: AccountTypeOAuth, Status: StatusActive}
-	repo := &refreshAPIAccountRepo{account: account}
-	executor := &refreshAPIExecutorStub{
-		needsRefresh: true,
-		credentials:  map[string]any{"access_token": "late-token"},
-		delay:        30 * time.Millisecond,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		account := &Account{ID: 89, Platform: PlatformGemini, Type: AccountTypeOAuth, Status: StatusActive}
+		repo := &refreshAPIAccountRepo{account: account}
+		executor := &refreshAPIExecutorStub{
+			needsRefresh: true,
+			credentials:  map[string]any{"access_token": "late-token"},
+			delay:        30 * time.Millisecond,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
 
-	result, err := NewOAuthRefreshAPI(repo, nil).RefreshIfNeeded(ctx, account, executor, time.Hour)
+		result, err := NewOAuthRefreshAPI(repo, nil).RefreshIfNeeded(ctx, account, executor, time.Hour)
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Nil(t, result)
-	require.Zero(t, repo.updateCredentialsCalls)
+		require.Equal(t, 1, executor.refreshCalls, "the deadline must expire during the provider call")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Nil(t, result)
+		require.Zero(t, repo.updateCredentialsCalls)
+	})
 }
 
 func TestRefresh_ForcesGrokRefreshWhenCredentialsAreNotNearExpiry(t *testing.T) {
