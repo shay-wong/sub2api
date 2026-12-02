@@ -391,6 +391,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 			}
 			account := selection.Account
+			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
+				return
+			}
 			effectiveGroupID := ResolveEffectiveGroupID(selection, apiKey)
 			setOpsSelectedAccount(c, account.ID, account.Platform)
 
@@ -731,6 +734,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 			}
 			account := selection.Account
+			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
+				return
+			}
 			effectiveGroupID := ResolveEffectiveGroupID(selection, currentAPIKey)
 			setOpsSelectedAccount(c, account.ID, account.Platform)
 

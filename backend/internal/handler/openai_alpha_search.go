@@ -159,6 +159,9 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		}
 
 		account := selection.Account
+		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
+			return
+		}
 		setOpsSelectedAccount(c, account.ID, account.Platform)
 		selectedGroupID := ResolveEffectiveGroupID(selection, apiKey)
 		accountRelease, slotResult := h.acquireResponsesAccountSlot(c, selectedGroupID, sessionHash, selection, false, &streamStarted, reqLog)
@@ -243,7 +246,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 
-		if failoverErr.ShouldReportAccountScheduleFailure() {
+		if failoverErr.ShouldReportAccountScheduleFailure() && failoverErr.Reason != service.OpenAIAlphaSearchRejectedReason {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
 		}
 		if c.Writer.Size() != writerSizeBeforeForward {

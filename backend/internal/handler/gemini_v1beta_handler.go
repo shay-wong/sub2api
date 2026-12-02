@@ -647,6 +647,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			}
 		}
 		account := selection.Account
+		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), googleSecurityAuditError) {
+			return
+		}
 		effectiveGroupID := ResolveEffectiveGroupID(selection, apiKey)
 		setOpsSelectedAccount(c, account.ID, account.Platform)
 
