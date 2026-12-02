@@ -8,18 +8,66 @@ permissions:
   contents: read
 
 jobs:
-  shell:
+  shell-arm:
     runs-on: macos-15
+    continue-on-error: true
+    outputs:
+      checks: ${{ steps.deploy.outcome }}
     steps:
       - uses: actions/checkout@v6
       - name: Check deployment scripts
-        run: |
+        id: deploy
+        run: &deployment_checks |
           /bin/bash -n deploy/apple-container.sh
           /bin/bash deploy/tests/apple-container-test.sh
           /bin/sh deploy/tests/docker-compose-security-test.sh
           /bin/sh deploy/tests/docker-compose-gateway-env-test.sh
           /bin/sh deploy/tests/docker-runtime-resources-test.sh
           /bin/sh deploy/test-caddyfile-cache.sh
+
+  shell-allocation:
+    needs: shell-arm
+    if: always() && needs.shell-arm.outputs.checks == ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Confirm that GitHub could not allocate the ARM runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          jobs=$(gh api "$repo/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
+          check_id=$(jq -er '.jobs[] | select(
+            .name == "shell-arm" and .labels == ["macos-15"] and
+            .runner_id == 0 and .steps == []
+          ) | .check_run_url | split("/") | last' <<< "$jobs")
+          annotations=$(gh api "$repo/check-runs/$check_id/annotations?per_page=100")
+          jq -e 'any(.[]; .annotation_level == "failure" and
+            .message == "The job was not acquired by Runner of type hosted even after multiple attempts")' <<< "$annotations"
+
+  shell:
+    needs: [shell-arm, shell-allocation]
+    if: always()
+    runs-on: ${{ needs.shell-allocation.result == 'success' && 'macos-15-intel' || 'ubuntu-latest' }}
+    steps:
+      - name: Verify ARM checks
+        if: needs.shell-allocation.result != 'success'
+        env:
+          ARM_JOB_RESULT: ${{ needs.shell-arm.result }}
+          ARM_CHECK_RESULT: ${{ needs.shell-arm.outputs.checks }}
+        run: |
+          if [[ "$ARM_JOB_RESULT" != success || "$ARM_CHECK_RESULT" != success ]]; then
+            echo "::error::ARM deployment checks did not pass. See shell-arm and shell-allocation."
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        if: needs.shell-allocation.result == 'success'
+      - name: Check deployment scripts on Intel
+        if: needs.shell-allocation.result == 'success'
+        run: *deployment_checks
 
   test:
     runs-on: ubuntu-latest
