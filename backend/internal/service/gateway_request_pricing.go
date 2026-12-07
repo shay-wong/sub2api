@@ -4,10 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
 type gatewayTokenRequestPricingAtCtxKey struct{}
+type gatewayTokenRequestBillingGroupCtxKey struct{}
 
 // WithGatewayTokenRequestPricing marks a shared-gateway request as token billed
 // and freezes the downstream pricing instant for its whole lifetime. Media and
@@ -18,6 +20,9 @@ func WithGatewayTokenRequestPricing(ctx context.Context) (context.Context, time.
 	}
 	pricingAt := timezone.Now()
 	ctx = context.WithValue(ctx, gatewayTokenRequestPricingAtCtxKey{}, pricingAt)
+	if group, ok := ctx.Value(ctxkey.Group).(*Group); ok && IsGroupContextValid(group) {
+		ctx = context.WithValue(ctx, gatewayTokenRequestBillingGroupCtxKey{}, group)
+	}
 	return ctx, pricingAt
 }
 
@@ -34,4 +39,26 @@ func gatewayTokenRequestPricingAtFromContext(ctx context.Context) (time.Time, bo
 func GatewayTokenRequestPricingAtFromContext(ctx context.Context) time.Time {
 	pricingAt, _ := gatewayTokenRequestPricingAtFromContext(ctx)
 	return pricingAt
+}
+
+// RequestPricingAtFromContext returns the frozen request pricing timestamp from
+// either the OpenAI gateway or shared gateway request context.
+func RequestPricingAtFromContext(ctx context.Context) time.Time {
+	if ctx != nil {
+		if pricingAt, ok := ctx.Value(openAIPricingAtCtxKey{}).(time.Time); ok && !pricingAt.IsZero() {
+			return pricingAt
+		}
+	}
+	return GatewayTokenRequestPricingAtFromContext(ctx)
+}
+
+func gatewayTokenRequestBillingGroupFromContext(ctx context.Context) *Group {
+	if ctx == nil {
+		return nil
+	}
+	group, _ := ctx.Value(gatewayTokenRequestBillingGroupCtxKey{}).(*Group)
+	if IsGroupContextValid(group) {
+		return group
+	}
+	return nil
 }

@@ -158,7 +158,7 @@ func TestOpenAIGatewayService_SelectAccountByPreviousResponseID_QuarantinedProxy
 		}),
 	}
 	require.NoError(t, store.BindResponseAccount(ctx, groupID, "resp_prev_quarantined", account.ID, time.Hour))
-	svc.openaiProxyStreamCircuit.recordFailure(proxyID, time.Now())
+	svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(account.ID, proxyID), time.Now())
 
 	selection, err := svc.SelectAccountByPreviousResponseID(ctx, &groupID, "resp_prev_quarantined", "gpt-5.1", nil, false)
 	require.NoError(t, err)

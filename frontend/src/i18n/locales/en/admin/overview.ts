@@ -613,7 +613,7 @@ export default {
       today: 'Today',
       total: 'Last 30d',
       sortBy: 'Sort By',
-      sortCurrentPageOnly: 'Sorts current page only',
+      sortAllMatchingUsers: 'Sorts all matching users',
       noSubscription: 'No subscription',
       publicGroupCount: '+{count} public',
       exclusiveLabel: 'exclusive',
@@ -1087,6 +1087,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
         composite: 'Composite',
       },
       deleteConfirm:
@@ -1232,6 +1233,7 @@ export default {
         matchType: 'Match',
         endpoint: 'Endpoint',
         targetPlatform: 'Target Platform',
+        candidatePlatforms: 'Candidate Platforms',
         upstreamModel: 'Upstream Model',
         upstreamModelHint: 'Leave empty to pass the original requested model through: under prefix match each matched model forwards verbatim (e.g. deepseek-v4-flash and deepseek-v4-pro each forwarded as-is); set a value to forward every matched request to that fixed model.',
         notes: 'Notes',
@@ -1264,6 +1266,8 @@ export default {
         },
         sources: {
           route: 'Route',
+          accountModel: 'Account Mapping',
+          accountPool: 'Account Pool',
           detector: 'Detector'
         }
       },
@@ -1311,7 +1315,7 @@ export default {
         force: 'Force Fast (priority)',
         hint: 'Forces service_tier=priority on OpenAI requests in this group. The global Fast/Flex policy can still filter or block it. New requests update immediately after saving; existing WebSocket sessions must reconnect.',
         forceUltrafast: 'Force Ultra Fast (ultrafast)',
-        ultrafastHint: 'Requests Ultra Fast; unsupported models or subscriptions automatically use Fast (priority), even with Force Fast off, and are billed using the final tier’s configured prices. Pro 200 supports only GPT-6.2 Sol; Pro 500 supports GPT-6 Astra, GPT-6.1 Sol, and GPT-6.2 Sol/Astra. Workspace or unknown plans need a grant for the same model. API keys do not use subscription SKU rules. Global Fast/Flex policy still applies; downgraded requests also pass Fast rules. Ultra Fast defaults: GPT-6.2 Sol/Astra cost 3× Standard before 2027-03-01 08:00 UTC, then 6×; GPT-6 Astra and GPT-6.1 Sol cost 6×. Channel overrides take precedence. Free Fast applies only to final Fast requests.',
+        ultrafastHint: 'Requests Ultra Fast (service_tier=ultrafast); unsupported models or subscriptions automatically use Fast (priority), even with Force Fast off, and are billed using the final tier’s configured prices. Pro 200 supports only GPT-6.2 Sol; Pro 500 supports GPT-6 Astra, GPT-6.1 Sol, and GPT-6.2 Sol/Astra. Workspace or unknown plans need a grant for the same model. API keys do not use subscription SKU rules. Global Fast/Flex policy still applies; downgraded requests also pass Fast rules. Ultra Fast defaults: GPT-6.2 Sol/Astra cost 3× Standard before 2027-03-01 08:00 UTC, then 6×; GPT-6 Astra and GPT-6.1 Sol cost 6×. Channel overrides take precedence. Free Fast applies only to final Fast requests.',
         free: 'Free Fast',
         freeHint: 'Fast requests in this group still use the priority tier, but customers are charged the equivalent Standard price.'
       },

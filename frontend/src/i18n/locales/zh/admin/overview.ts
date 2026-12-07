@@ -591,7 +591,7 @@ export default {
       today: '今日',
       total: '近30天',
       sortBy: '排序方式',
-      sortCurrentPageOnly: '仅对本页数据排序',
+      sortAllMatchingUsers: '对全部符合筛选条件的用户排序',
       noSubscription: '暂无订阅',
       publicGroupCount: '+{count} 公开',
       exclusiveLabel: '专属',
@@ -1014,6 +1014,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
         composite: 'Composite',
       },
       saving: '保存中...',
@@ -1229,6 +1230,7 @@ export default {
         matchType: '匹配方式',
         endpoint: '端点',
         targetPlatform: '目标平台',
+        candidatePlatforms: '候选平台',
         upstreamModel: '上游模型',
         upstreamModelHint: '留空表示透传原始请求模型：前缀匹配下每个命中模型各自原样转发（如 deepseek-v4-flash、deepseek-v4-pro 分别转发）；填写则所有命中请求都固定转发该模型。',
         notes: '备注',
@@ -1261,6 +1263,8 @@ export default {
         },
         sources: {
           route: '路由',
+          accountModel: '账号映射',
+          accountPool: '跨平台账号池',
           detector: '内置识别'
         }
       },
@@ -1309,7 +1313,7 @@ export default {
         force: '强制使用 Fast（priority）',
         hint: '开启后，此分组的 OpenAI 请求会强制写入 service_tier=priority；全局 Fast/Flex 策略仍可过滤或拦截。保存后新请求立即生效，已建立的 WebSocket 会话需重连。',
         forceUltrafast: '强制使用 Ultra Fast（ultrafast）',
-        ultrafastHint: '强制请求 Ultra Fast；模型或订阅不支持时自动使用 Fast（priority），无需另开强制 Fast，并按最终档位的价格配置计费。Pro 200 仅支持 GPT-6.2 Sol；Pro 500 支持 GPT-6 Astra、GPT-6.1 Sol、GPT-6.2 Sol/Astra；workspace 或未知套餐须有同模型授权。API Key 不套用订阅套餐规则。全局 Fast/Flex 策略仍生效，降档后会再检查 Fast 规则。Ultra Fast 默认价：GPT-6.2 Sol/Astra 在 2027-03-01 08:00 UTC 前为标准价 3 倍，之后为 6 倍；GPT-6 Astra 和 GPT-6.1 Sol 为 6 倍；渠道覆盖优先。免费 Fast 仅适用于最终 Fast 请求。',
+        ultrafastHint: '强制请求 Ultra Fast（service_tier=ultrafast）；模型或订阅不支持时自动使用 Fast（priority），无需另开强制 Fast，并按最终档位的价格配置计费。Pro 200 仅支持 GPT-6.2 Sol；Pro 500 支持 GPT-6 Astra、GPT-6.1 Sol、GPT-6.2 Sol/Astra；workspace 或未知套餐须有同模型授权。API Key 不套用订阅套餐规则。全局 Fast/Flex 策略仍生效，降档后会再检查 Fast 规则。Ultra Fast 默认价：GPT-6.2 Sol/Astra 在 2027-03-01 08:00 UTC 前为标准价 3 倍，之后为 6 倍；GPT-6 Astra 和 GPT-6.1 Sol 为 6 倍；渠道覆盖优先。免费 Fast 仅适用于最终 Fast 请求。',
         free: '免费 Fast',
         freeHint: '该分组的 Fast 请求仍使用 priority 档位，但客户实际费用按同一请求的 Standard 价格计算。'
       },

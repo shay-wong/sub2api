@@ -392,7 +392,12 @@ func TestAdminServiceBulkUpdateAccounts_ExplicitAccountsAreGlobal(t *testing.T) 
 
 	require.NoError(t, err)
 	require.Equal(t, 2, result.Success)
-	require.False(t, repo.getByIDsCalled)
+	// Ollama pricing validation preloads exactly the explicit IDs without applying a group filter.
+	require.True(t, repo.getByIDsCalled)
+	require.Equal(t, []int64{1, 2}, repo.getByIDsIDs)
+	require.False(t, repo.listCalled)
+	require.False(t, repo.listGroupScopeCalled)
+	require.False(t, repo.listIDScopeCalled)
 	require.Equal(t, []int64{1, 2}, repo.bulkUpdateIDs)
 	require.Empty(t, repo.bindGroupsCalls)
 }
