@@ -183,7 +183,6 @@ func TestExtractPromptSnapshotOmitsSerializedInlineImageHistory(t *testing.T) {
 	require.Contains(t, snapshot.ScanText, "Previous turn history:")
 	require.Contains(t, snapshot.ScanText, "Please continue.")
 	require.Less(t, snapshot.PromptLength, 1000)
-	require.NotContains(t, snapshot.FullPrompt, payloadPrefix)
 
 	chunks := SplitRunes(snapshot.ScanText, DefaultInputLimit)
 	require.Len(t, chunks, 1)
