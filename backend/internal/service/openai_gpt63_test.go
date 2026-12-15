@@ -292,12 +292,11 @@ func TestGPT63IdentityEffortSamplingAndNoUltrafast(t *testing.T) {
 	require.True(t, changed)
 	require.JSONEq(t, `{"include":["reasoning.encrypted_content"]}`, string(body))
 
-	// GPT-6.3 Astra does not support Ultrafast: ForceOpenAIUltrafast alone must
-	// not inject "ultrafast", and combined with ForceOpenAIFast falls back to "priority".
+	// The fork falls back to Fast for GPT-6.3 Astra even when only Ultrafast is forced.
 	for _, kind := range []string{AccountTypeAPIKey, AccountTypeOAuth} {
 		account := &Account{ID: 1, Platform: PlatformOpenAI, Type: kind}
 		ultraOnly := context.WithValue(context.Background(), ctxkey.Group, &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true})
-		require.Empty(t, openAIGroupForcedServiceTier(ultraOnly, account, base))
+		require.Equal(t, OpenAIFastTierPriority, openAIGroupForcedServiceTier(ultraOnly, account, base))
 
 		ultraAndFast := context.WithValue(context.Background(), ctxkey.Group, &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true, ForceOpenAIFast: true})
 		require.Equal(t, OpenAIFastTierPriority, openAIGroupForcedServiceTier(ultraAndFast, account, base))
