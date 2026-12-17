@@ -252,6 +252,9 @@ func TestAttachQuotaSnapshot_NoteOnlyWhenProbeMessageEmpty(t *testing.T) {
 
 func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 	accountID := int64(9)
+	// This validation matrix does not dial the endpoint. A documentation IP
+	// keeps the field assertions independent of DNS and still exercises validation.
+	const dnsFreeEndpoint = "https://192.0.2.1"
 
 	cases := []struct {
 		name    string
@@ -270,7 +273,7 @@ func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 			name: "probe requires api key",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderOpenAI, CheckMode: MonitorCheckModeProbe,
-				Endpoint: "https://api.openai.com", IntervalSeconds: 60, PrimaryModel: "gpt-5",
+				Endpoint: dnsFreeEndpoint, IntervalSeconds: 60, PrimaryModel: "gpt-5",
 			},
 			wantErr: ErrChannelMonitorMissingAPIKey,
 		},
@@ -302,7 +305,7 @@ func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 			name: "antigravity probe unsupported",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderAntigravity, CheckMode: MonitorCheckModeProbe,
-				Endpoint: "https://example.com", APIKey: "k",
+				Endpoint: dnsFreeEndpoint, APIKey: "k",
 				IntervalSeconds: 60, AccountID: &accountID, PrimaryModel: "gemini-3-pro",
 			},
 			wantErr: ErrChannelMonitorInvalidCheckMode,
@@ -311,7 +314,7 @@ func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 			name: "antigravity quota_probe unsupported",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderAntigravity, CheckMode: MonitorCheckModeQuotaProbe,
-				Endpoint: "https://example.com", APIKey: "k",
+				Endpoint: dnsFreeEndpoint, APIKey: "k",
 				IntervalSeconds: 60, AccountID: &accountID, PrimaryModel: "gemini-3-pro",
 			},
 			wantErr: ErrChannelMonitorInvalidCheckMode,
@@ -320,7 +323,7 @@ func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 			name: "unknown mode rejected",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderOpenAI, CheckMode: "auto",
-				Endpoint: "https://api.openai.com", APIKey: "sk",
+				Endpoint: dnsFreeEndpoint, APIKey: "sk",
 				IntervalSeconds: 60, PrimaryModel: "gpt-5",
 			},
 			wantErr: ErrChannelMonitorInvalidCheckMode,
@@ -330,7 +333,7 @@ func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 			name: "quota_probe requires primary model",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderKimi, CheckMode: MonitorCheckModeQuotaProbe,
-				Endpoint: "https://api.kimi.com", APIKey: "sk",
+				Endpoint: dnsFreeEndpoint, APIKey: "sk",
 				IntervalSeconds: 60, AccountID: &accountID,
 			},
 			wantErr: ErrChannelMonitorMissingPrimaryModel,

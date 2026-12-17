@@ -892,6 +892,18 @@ export default {
         codexImageToolBadgeBlock: 'Client image tools stripped',
         codexImagePolicyAllowNonCodex: 'Apply policy to non-Codex clients',
         codexImagePolicyAllowNonCodexDesc: 'Apply the selected image policy to Python SDK, AxonHub, and other non-Codex clients. Hosted bridge activation still requires an explicit image_generation tool; Block mode removes matching client image tools.',
+        codexVideoReadBridge: 'Codex video_read bridge',
+        codexVideoReadBridgeDesc:
+          'Controls in-memory MP4 staging (/v1/files) and server-side video_read bridging on non-streaming /v1/responses requests for direct OpenAI OAuth accounts. Account policy takes precedence over channel and global settings.',
+        codexVideoReadBridgeInherit: 'Follow channel / global',
+        codexVideoReadBridgeInheritDesc: 'No account override; follows the channel or global bridge setting.',
+        codexVideoReadBridgeEnabled: 'Enable video_read bridge',
+        codexVideoReadBridgeEnabledDesc: 'Explicitly enable /v1/files staging and server-side video_read bridging (also enables its group when global default is off).',
+        codexVideoReadBridgeDisabled: 'Disable video_read bridge',
+        codexVideoReadBridgeDisabledDesc: 'Explicitly exclude this account from video_read bridging even when enabled by channel or global settings.',
+        codexVideoReadBridgeBadgeInherit: 'Channel / global policy',
+        codexVideoReadBridgeBadgeEnabled: 'Video bridge on',
+        codexVideoReadBridgeBadgeDisabled: 'Video bridge off',
         compactMode: 'Compact mode',
         compactModeDesc:
           'Controls how this account participates in /responses/compact routing. Auto follows probe results, Force On always allows, Force Off always excludes.',

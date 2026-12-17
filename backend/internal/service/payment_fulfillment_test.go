@@ -705,7 +705,8 @@ func TestPaymentAmountToleranceForThreeDecimalCurrency(t *testing.T) {
 func TestRetryFulfillmentRejectsFreshRechargingLease(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)
-	order := createPaymentFulfillmentSubscriptionOrder(t, ctx, client, OrderStatusRecharging, time.Now())
+	// SQLite stores lease timestamps as text; match the UTC lease cutoff.
+	order := createPaymentFulfillmentSubscriptionOrder(t, ctx, client, OrderStatusRecharging, time.Now().UTC())
 
 	svc := &PaymentService{entClient: client}
 	err := svc.RetryFulfillment(ctx, order.ID)
