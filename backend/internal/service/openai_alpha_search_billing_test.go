@@ -75,7 +75,7 @@ func TestResolveOpenAIUsageLogRateMultiplierWebSearchUsesBaseMultiplier(t *testi
 	result := &OpenAIForwardResult{WebSearchCalls: 1}
 	cost := &CostBreakdown{BillingMode: string(BillingModePerRequest)}
 
-	got := resolveOpenAIUsageLogRateMultiplier(result, cost, false, 6.0, 4.0, 5.0, 2.0)
+	got := resolveOpenAIUsageLogRateMultiplier(nil, result, cost, false, 6.0, 4.0, 5.0, 2.0)
 
 	require.InDelta(t, 2.0, got, 1e-12)
 }

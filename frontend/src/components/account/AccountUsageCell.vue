@@ -174,6 +174,7 @@
           :account="account"
           @reset="emit('account-state-reset')"
           @account-updated="handleQuotaResetAccountUpdated"
+          @account-error="emit('account-error', $event)"
         >
           <template #pre-actions>
             <button
@@ -221,6 +222,7 @@
           class="mt-1"
           @reset="emit('account-state-reset')"
           @account-updated="handleQuotaResetAccountUpdated"
+          @account-error="emit('account-error', $event)"
         />
       </div>
     </template>
@@ -838,6 +840,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'account-state-reset': []
   'account-updated': [account: Account]
+  'account-error': [failure: { id: number; message: string }]
   'usage-loaded': [usage: AccountUsageInfo]
 }>()
 

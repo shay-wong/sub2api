@@ -1700,25 +1700,28 @@ func TestAntigravityCompatHandlerErrorsAfterPreContentPing(t *testing.T) {
 		{"timeout", 25 * time.Millisecond, "stream_timeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, nil)
-			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/responses", nil)
-			reader, pipeWriter := io.Pipe()
-			defer func() { _ = reader.Close() }()
-			defer func() { _ = pipeWriter.Close() }()
-			if tc.name == "read error" {
-				go func() {
-					time.Sleep(15 * time.Millisecond)
-					_ = pipeWriter.CloseWithError(io.ErrUnexpectedEOF)
-				}()
-			}
-			resp := &http.Response{StatusCode: http.StatusOK, Body: reader}
-			_, err := svc.handleAntigravityCompatStreamWithKeepaliveInterval(c, resp,
-				time.Now().Add(-20*time.Millisecond), "gemini-3.1-pro",
-				newAntigravityResponsesStreamAdapter(c, "gemini-3.1-pro", apicompat.ResponsesClientToolMapping{}), "test", 10*time.Millisecond, tc.wait)
-			require.Error(t, err)
-			require.Contains(t, recorder.Body.String(), ": ping\n\n")
-			require.Contains(t, recorder.Body.String(), tc.want)
-			require.True(t, IsResponseCommitted(c))
+			// Drive timer order with a virtual clock even when the test process is busy.
+			synctest.Test(t, func(t *testing.T) {
+				svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, nil)
+				c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/responses", nil)
+				reader, pipeWriter := io.Pipe()
+				defer func() { _ = reader.Close() }()
+				defer func() { _ = pipeWriter.Close() }()
+				if tc.name == "read error" {
+					go func() {
+						time.Sleep(15 * time.Millisecond)
+						_ = pipeWriter.CloseWithError(io.ErrUnexpectedEOF)
+					}()
+				}
+				resp := &http.Response{StatusCode: http.StatusOK, Body: reader}
+				_, err := svc.handleAntigravityCompatStreamWithKeepaliveInterval(c, resp,
+					time.Now().Add(-20*time.Millisecond), "gemini-3.1-pro",
+					newAntigravityResponsesStreamAdapter(c, "gemini-3.1-pro", apicompat.ResponsesClientToolMapping{}), "test", 10*time.Millisecond, tc.wait)
+				require.Error(t, err)
+				require.Contains(t, recorder.Body.String(), ": ping\n\n")
+				require.Contains(t, recorder.Body.String(), tc.want)
+				require.True(t, IsResponseCommitted(c))
+			})
 		})
 	}
 }
