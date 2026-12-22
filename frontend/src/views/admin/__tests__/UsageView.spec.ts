@@ -250,6 +250,23 @@ describe('admin UsageView route filters', () => {
     vi.useRealTimers()
   })
 
+  it('marks the fast list total as a lower bound until the exact count arrives', async () => {
+    let resolveCount!: (value: { total: number }) => void
+    count.mockReturnValueOnce(new Promise((resolve) => { resolveCount = resolve }))
+    list.mockResolvedValueOnce({ items: [{ id: 1 }], total: 21, pages: 2, total_is_lower_bound: true })
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const pagination = wrapper.getComponent({ name: 'Pagination' })
+    expect(pagination.props('totalIsLowerBound')).toBe(true)
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ exact_total: false }), expect.anything())
+
+    expect(pagination.props('total')).toBe(21)
+    resolveCount({ total: 37 })
+    await flushPromises()
+    expect(pagination.props('total')).toBe(37)
+    expect(pagination.props('totalIsLowerBound')).toBe(false)
+  })
+
   it('shows the routed user while applying user_id to usage requests', async () => {
     routeQuery.user_id = '42'
     getById.mockResolvedValue({ id: 42, email: 'route-user@test.com' })

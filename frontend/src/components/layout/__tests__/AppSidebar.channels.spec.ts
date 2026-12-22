@@ -3,7 +3,12 @@ import { enableAutoUnmount, mount, RouterLinkStub } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import AppSidebar from '../AppSidebar.vue'
 
-const auth = reactive({ isAdmin: true, isSimpleMode: true })
+const auth = reactive({
+  isAdmin: true,
+  isSimpleMode: true,
+  get canAccessAdminConsole() { return this.isAdmin },
+  hasUserAccess: true,
+})
 const app = reactive({
   sidebarScrollTop: 0,
   publicSettingsLoaded: true,

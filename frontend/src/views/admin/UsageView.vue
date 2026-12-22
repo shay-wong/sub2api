@@ -140,6 +140,7 @@
             v-if="usageLogs.length > 0 || pagination.total > 0"
             :page="pagination.page"
             :total="pagination.total"
+            :total-is-lower-bound="pagination.totalIsLowerBound"
             :page-size="pagination.page_size"
             :item-count="usageLogs.length"
             :total-known="pagination.totalKnown"
@@ -322,7 +323,7 @@ const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
 const defaultRange = getLast24HoursRangeDates()
 const startDate = ref(defaultRange.start); const endDate = ref(defaultRange.end)
 const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, start_date: startDate.value, end_date: endDate.value })
-const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0, totalKnown: true, hasNextPage: false, totalLoading: false })
+const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0, totalKnown: true, totalIsLowerBound: false, hasNextPage: false, totalLoading: false })
 const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -437,6 +438,7 @@ const cacheExactUsageTotal = (key: string, total: number) => {
 const applyExactUsageTotal = (total: number) => {
   pagination.total = total
   pagination.totalKnown = true
+  pagination.totalIsLowerBound = false
   pagination.totalLoading = false
   pagination.hasNextPage = pagination.page * pagination.page_size < total
 }
@@ -456,7 +458,9 @@ const loadLogs = async () => {
   if (cachedTotal !== null) {
     applyExactUsageTotal(cachedTotal)
   } else {
+    pagination.total = 0
     pagination.totalKnown = false
+    pagination.totalIsLowerBound = false
     pagination.totalLoading = false
     pagination.hasNextPage = false
   }
@@ -468,12 +472,13 @@ const loadLogs = async () => {
     if(!c.signal.aborted) {
       usageLogs.value = res.items
       const currentPageEnd = pagination.page * pagination.page_size
-      pagination.hasNextPage = res.total > currentPageEnd
+      pagination.hasNextPage = res.total_is_lower_bound ?? (res.total > currentPageEnd)
       const latestCachedTotal = getCachedExactUsageTotal(totalCacheKey)
       if (latestCachedTotal !== null) {
         applyExactUsageTotal(latestCachedTotal)
       } else if (pagination.hasNextPage) {
-        pagination.total = 0
+        pagination.totalIsLowerBound = res.total_is_lower_bound === true
+        pagination.total = pagination.totalIsLowerBound ? res.total : 0
         pagination.totalKnown = false
         pagination.totalLoading = true
         void loadExactUsageTotal(totalCacheKey)

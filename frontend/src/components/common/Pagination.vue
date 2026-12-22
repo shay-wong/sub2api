@@ -12,7 +12,10 @@
         {{ t('pagination.previous') }}
       </button>
       <span class="text-sm text-gray-700 dark:text-gray-300">
-        <template v-if="isTotalKnown">
+        <template v-if="totalIsLowerBound">
+          {{ t('pagination.pageOfAtLeast', { page, total: totalPages }) }}
+        </template>
+        <template v-else-if="isTotalKnown">
           {{ t('pagination.pageOf', { page, total: totalPages }) }}
         </template>
         <template v-else>
@@ -36,8 +39,8 @@
           <span class="font-medium">{{ fromItem }}</span>
           {{ t('pagination.to') }}
           <span class="font-medium">{{ toItem }}</span>
-          {{ t('pagination.of') }}
-          <span v-if="isTotalKnown" class="font-medium">{{ total }}</span>
+          {{ totalIsLowerBound ? t('pagination.ofAtLeast') : t('pagination.of') }}
+          <span v-if="isTotalKnown || totalIsLowerBound" class="font-medium">{{ total }}</span>
           <span v-else class="font-medium">
             {{ totalLoading ? t('pagination.totalLoading') : t('pagination.totalUnavailable') }}
           </span>
@@ -163,6 +166,7 @@ const { t } = useI18n()
 
 interface Props {
   total: number
+  totalIsLowerBound?: boolean
   page: number
   pageSize: number
   itemCount?: number
@@ -180,6 +184,7 @@ interface Emits {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  totalIsLowerBound: false,
   pageSizeOptions: () => getConfiguredTablePageSizeOptions(),
   itemCount: undefined,
   showPageSizeSelector: true,
