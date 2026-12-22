@@ -1,0 +1,21 @@
+# Keep runner cancellation out of the gating CI run. CI verifies this exact
+# probe and only uses Intel when GitHub proves it never allocated an ARM runner.
+name: ARM deployment probe
+run-name: ARM deployment ${{ github.event_name }} ${{ github.ref }} ${{ github.sha }}
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shell-arm:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check deployment scripts on ARM
+        run: bash .github/ci/deployment-checks.sh
