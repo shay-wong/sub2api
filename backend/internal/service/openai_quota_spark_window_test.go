@@ -53,7 +53,7 @@ func (r *stubQuotaAccountRepo) UpdateCredentials(_ context.Context, id int64, cr
 	return nil
 }
 
-func (r *stubQuotaAccountRepo) ClearOpenAIRateLimit(_ context.Context, id int64) error {
+func (r *stubQuotaAccountRepo) ClearOpenAIRateLimit(_ context.Context, id int64, _ time.Time) error {
 	r.clearCalls = append(r.clearCalls, id)
 	return r.clearErr
 }
@@ -62,7 +62,7 @@ type quotaRuntimeBlockerRecorder struct {
 	clearCalls []int64
 }
 
-func (r *quotaRuntimeBlockerRecorder) ClearAccountRateLimitSchedulingBlock(accountID int64) {
+func (r *quotaRuntimeBlockerRecorder) ClearAccountRateLimitSchedulingBlockBefore(accountID int64, _ time.Time) {
 	r.clearCalls = append(r.clearCalls, accountID)
 }
 
@@ -263,6 +263,47 @@ func TestResetCreditTargetedSendsStableCreditAndRedeemIDs(t *testing.T) {
 	require.Equal(t, map[string]string{
 		"credit_id": "credit-123", "redeem_request_id": "redeem-456",
 	}, body)
+}
+
+func TestResetCreditTargetedDefers429RecoveryToAutoReset(t *testing.T) {
+	for _, tc := range []struct {
+		code    string
+		windows int
+	}{
+		{"ok", 1},
+		{"ok", 0},
+		{"nothing_to_reset", 0},
+		{"no_credit", 0},
+	} {
+		t.Run(fmt.Sprintf("%s_%d", tc.code, tc.windows), func(t *testing.T) {
+			account := &Account{
+				ID: 203, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+				Extra:       map[string]any{OpenAIAutoResetCreditEnabledExtraKey: true},
+				Credentials: map[string]any{"chatgpt_account_id": "account-targeted"},
+			}
+			repo := &stubQuotaAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+			tokens := &stubQuotaTokenCache{tokens: map[string]string{OpenAITokenCacheKey(account): "fake-token"}}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/backend-api/wham/rate-limit-reset-credits/consume" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(OpenAIQuotaResetResult{Code: tc.code, WindowsReset: tc.windows})
+			}))
+			defer srv.Close()
+			svc := NewOpenAIQuotaService(repo, nil, NewOpenAITokenProvider(repo, tokens, nil), newQuotaRedirectingFactory(srv), nil)
+			blocker := &quotaRuntimeBlockerRecorder{}
+			svc.accountRuntimeBlocker = blocker
+
+			result, err := svc.ResetCreditTargeted(withOpenAIAutoResetContext(t.Context()), account.ID, "credit-123", "redeem-456")
+			require.NoError(t, err)
+			require.Equal(t, tc.code, result.Code)
+			require.Equal(t, tc.windows, result.WindowsReset)
+			require.Empty(t, repo.clearCalls)
+			require.Empty(t, blocker.clearCalls)
+		})
+	}
 }
 
 func TestResetCreditAgentIdentityUsesAssertionAndRecoversInvalidTaskOnce(t *testing.T) {

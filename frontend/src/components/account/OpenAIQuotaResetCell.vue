@@ -102,7 +102,7 @@
         class="max-w-full truncate text-red-600 dark:text-red-400"
         :title="autoResetState.error_code"
       >
-        {{ autoResetState.error_code }}
+        {{ autoResetErrorLabel }}
       </span>
     </div>
 
@@ -258,6 +258,12 @@ const autoResetState = computed<AutoResetCreditState | null>(() => {
   const state = props.account.extra?.codex_auto_reset_credit_state
   if (!state || typeof state !== 'object' || !validAutoResetStatuses.has(String(state.status))) return null
   return state
+})
+const autoResetErrorLabel = computed(() => {
+  const code = autoResetState.value?.error_code
+  if (code === 'OPENAI_AUTO_RESET_NOTHING_TO_RESET') return t('admin.accounts.autoResetCredit.nothingToReset')
+  if (code === 'OPENAI_AUTO_RESET_UNCONFIRMED') return t('admin.accounts.autoResetCredit.unconfirmed')
+  return code
 })
 const autoResetStateLabel = computed(() => {
   if (!autoResetState.value?.status) return ''

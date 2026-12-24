@@ -145,11 +145,11 @@ type OpenAIQuotaService struct {
 }
 
 type accountRateLimitRuntimeBlocker interface {
-	ClearAccountRateLimitSchedulingBlock(accountID int64)
+	ClearAccountRateLimitSchedulingBlockBefore(accountID int64, confirmedAt time.Time)
 }
 
 type openAIQuotaResetRepository interface {
-	ClearOpenAIRateLimit(ctx context.Context, accountID int64) error
+	ClearOpenAIRateLimit(ctx context.Context, accountID int64, confirmedAt time.Time) error
 }
 
 // NewOpenAIQuotaService constructs a quota service. token provider is required —
@@ -498,7 +498,11 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 			if err != nil {
 				return nil, fmt.Errorf("recheck automatic reset configuration: %w", err)
 			}
-			if !ResolveOpenAIAutoResetCreditConfig(account).Enabled || !account.IsActive() || !account.Schedulable {
+			if guard, ok := callCtx.Value(openAIAutoResetGuardKey{}).(openAIAutoResetGuard); ok {
+				if !guard.allows(account, time.Now()) {
+					return nil, errOpenAIAutoResetCanceled
+				}
+			} else if !ResolveOpenAIAutoResetCreditConfig(account).Enabled || !account.IsActive() || !account.Schedulable {
 				return nil, infraerrors.Conflict("OPENAI_AUTO_RESET_DISABLED", "automatic credit reset is no longer enabled for this account")
 			}
 		}
@@ -530,10 +534,21 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		}
 		break
 	}
-	if err := s.clearRateLimitAfterReset(ctx, accountID); err != nil {
+	if targeted {
+		// Automatic redemption owns recovery after confirming and recording the
+		// result. Clearing here would also unblock no-op and unconfirmed resets.
+		if autoResetResultError(payload.Code, payload.WindowsReset) != "" {
+			slog.Info("openai_quota_reset_not_confirmed", "account_id", accountID, "code", payload.Code, "windows_reset", payload.WindowsReset)
+			return &payload, nil
+		}
+	} else {
 		// The handler retries account recovery under a detached timeout and reports
 		// partial success. Returning an error here would invite another consume.
-		slog.Error("openai_quota_reset_local_state_failed", "account_id", accountID, "error", err)
+		stateCtx, cancelState := openAIAccountStateContext(ctx)
+		defer cancelState()
+		if err := clearOpenAIRateLimitAfterReset(stateCtx, accountID, s.accountRepo, s.accountRuntimeBlocker, time.Time{}); err != nil {
+			slog.Error("openai_quota_reset_local_state_failed", "account_id", accountID, "error", err)
+		}
 	}
 
 	slog.Info("openai_quota_reset_success",
@@ -544,18 +559,16 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 	return &payload, nil
 }
 
-func (s *OpenAIQuotaService) clearRateLimitAfterReset(ctx context.Context, accountID int64) error {
-	repo, ok := s.accountRepo.(openAIQuotaResetRepository)
+func clearOpenAIRateLimitAfterReset(ctx context.Context, accountID int64, accountRepo AccountRepository, blocker accountRateLimitRuntimeBlocker, confirmedAt time.Time) error {
+	repo, ok := accountRepo.(openAIQuotaResetRepository)
 	if !ok {
 		return fmt.Errorf("account repository does not support OpenAI rate-limit reset")
 	}
-	stateCtx, cancel := openAIAccountStateContext(ctx)
-	defer cancel()
-	if err := repo.ClearOpenAIRateLimit(stateCtx, accountID); err != nil {
+	if err := repo.ClearOpenAIRateLimit(ctx, accountID, confirmedAt); err != nil {
 		return err
 	}
-	if s.accountRuntimeBlocker != nil {
-		s.accountRuntimeBlocker.ClearAccountRateLimitSchedulingBlock(accountID)
+	if blocker != nil {
+		blocker.ClearAccountRateLimitSchedulingBlockBefore(accountID, confirmedAt)
 	}
 	return nil
 }

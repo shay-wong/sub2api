@@ -335,9 +335,9 @@ func TestOpenAIStream429IgnoresSuccessfulQuotaSnapshotHeaders(t *testing.T) {
 	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	value, ok := svc.openaiAccountRuntimeRateLimitUntil.Load(account.ID)
 	require.True(t, ok)
-	blockedUntil, ok := value.(time.Time)
+	limit, ok := value.(openAIRuntimeRateLimit)
 	require.True(t, ok)
-	require.Less(t, time.Until(blockedUntil), time.Minute, "stream 429 must not inherit the normal seven-day quota snapshot")
+	require.Less(t, time.Until(limit.until), time.Minute, "stream 429 must not inherit the normal seven-day quota snapshot")
 	if !repo.lastRateLimitedUntil.IsZero() {
 		require.Less(t, time.Until(repo.lastRateLimitedUntil), time.Minute)
 	}
@@ -356,9 +356,9 @@ func TestOpenAIHTTP429StillUsesQuotaResetHeaders(t *testing.T) {
 
 	value, ok := svc.openaiAccountRuntimeRateLimitUntil.Load(account.ID)
 	require.True(t, ok)
-	blockedUntil, ok := value.(time.Time)
+	limit, ok := value.(openAIRuntimeRateLimit)
 	require.True(t, ok)
-	require.Greater(t, time.Until(blockedUntil), 6*24*time.Hour, "real HTTP 429 must retain the upstream quota reset")
+	require.Greater(t, time.Until(limit.until), 6*24*time.Hour, "real HTTP 429 must retain the upstream quota reset")
 }
 
 func TestOpenAI429RetryDelayHonorsBoundedRetryAfter(t *testing.T) {

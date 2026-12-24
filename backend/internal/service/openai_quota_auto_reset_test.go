@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,6 +59,15 @@ func TestNormalizeOpenAIAutoResetCreditExtra(t *testing.T) {
 		config := ResolveOpenAIAutoResetCreditConfig(&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: extra})
 		require.True(t, config.Enabled && config.Disabled5h && config.Disabled7d && config.ExpiryEnabled)
 		require.Equal(t, 60, config.ExpiryMinutes)
+	})
+
+	t.Run("开启时必须选择至少一个条件", func(t *testing.T) {
+		_, err := normalizeOpenAIAutoResetCreditExtra(PlatformOpenAI, AccountTypeOAuth, false, map[string]any{
+			OpenAIAutoResetCreditEnabledExtraKey:    true,
+			OpenAIAutoResetCredit5hDisabledExtraKey: true,
+			OpenAIAutoResetCredit7dDisabledExtraKey: true,
+		})
+		require.Error(t, err)
 	})
 
 	t.Run("阈值和账号类型严格校验", func(t *testing.T) {
@@ -258,19 +268,19 @@ func TestSelectOpenAIAutoResetCandidate_FailsClosed(t *testing.T) {
 		{ID: "earlier", ExpiresAt: "2026-09-01T00:00:00Z"},
 	}
 	now := time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)
-	selected, err := selectOpenAIAutoResetCandidate(candidates, 2, nil, "cycle-a", now)
+	selected, err := selectOpenAIAutoResetCandidate(candidates, 2, nil, now)
 	require.NoError(t, err)
 	require.Equal(t, "earlier", selected.ID)
 
 	_, err = selectOpenAIAutoResetCandidate([]openAIAutoResetCreditCandidate{
 		{ExpiresAt: "2026-09-01T00:00:00Z"},
-	}, 1, nil, "cycle-a", now)
+	}, 1, nil, now)
 	require.Error(t, err)
 
 	_, err = selectOpenAIAutoResetCandidate(candidates, 2, &OpenAIAutoResetCreditState{
 		Status:           OpenAIAutoResetStatusFailed,
 		AttemptCycleHash: "cycle-a", AttemptCreditHash: shortOpenAIAutoResetHash("missing"),
-	}, "cycle-a", now)
+	}, now)
 	require.Error(t, err, "模糊结果后原卡消失时不得切换下一张卡")
 }
 
@@ -322,6 +332,36 @@ type autoResetTestAccountRepo struct {
 	account *Account
 }
 
+type autoResetScanRepo struct {
+	*autoResetTestAccountRepo
+}
+
+func (r *autoResetScanRepo) ListWithFilters(_ context.Context, _ pagination.PaginationParams, platform, accountType, status, _ string, _ int64, _ string) ([]Account, *pagination.PaginationResult, error) {
+	if platform != PlatformOpenAI || accountType != AccountTypeOAuth || status != "rate_limited" {
+		return nil, nil, nil
+	}
+	disabled := *r.account
+	disabled.ID++
+	disabled.Schedulable = false
+	optedOut := *r.account
+	optedOut.ID += 2
+	optedOut.Extra = nil
+	return []Account{*r.account, disabled, optedOut}, nil, nil
+}
+
+func TestOpenAIQuotaAutoResetScanIncludesRateLimitedAccounts(t *testing.T) {
+	auto, repo, quota := newResetExpiryTestFixture(t)
+	until := time.Now().Add(time.Hour)
+	repo.account.RateLimitResetAt = &until
+	auto.accountRepo = &autoResetScanRepo{repo}
+	auto.scanEnabledAccounts(t.Context())
+	require.Len(t, auto.queue, 1)
+	id := <-auto.queue
+	require.Equal(t, repo.account.ID, id)
+	require.NoError(t, auto.evaluateAccount(t.Context(), id))
+	require.EqualValues(t, 1, quota.resetCalls.Load())
+}
+
 func (r *autoResetTestAccountRepo) GetByID(_ context.Context, id int64) (*Account, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -367,6 +407,7 @@ type autoResetTestQuota struct {
 	queryCalls   atomic.Int32
 	queryErr     error
 	queryHook    func()
+	resetResult  *OpenAIQuotaResetResult
 }
 
 func (q *autoResetTestQuota) QueryUsage(context.Context, int64) (*OpenAIQuotaUsage, error) {
@@ -405,6 +446,9 @@ func (q *autoResetTestQuota) ResetCreditTargeted(_ context.Context, _ int64, cre
 	}
 	if q.releaseReset != nil {
 		<-q.releaseReset
+	}
+	if q.resetResult != nil {
+		return q.resetResult, nil
 	}
 	return &OpenAIQuotaResetResult{Code: "ok", WindowsReset: 2}, nil
 }
@@ -804,7 +848,7 @@ func TestOpenAIQuotaAutoResetService_CancelsRedeemWhenTriggerWindowDisabledMidFl
 
 	t.Run("选卡失败遇到并发resetting时不覆写状态与原卡指纹", func(t *testing.T) {
 		service, repo, quota := newFixture()
-		cycleHash := shortOpenAIAutoResetHash(openAIAutoResetCycleSeed(quota.usage))
+		cycleHash := shortOpenAIAutoResetHash("credit:credit-other")
 		credit1Hash := shortOpenAIAutoResetHash("credit-other")
 		quota.queryHook = func() {
 			repo.setExtraForTest(OpenAIAutoResetCreditStateExtraKey, &OpenAIAutoResetCreditState{
@@ -825,7 +869,7 @@ func TestOpenAIQuotaAutoResetService_CancelsRedeemWhenTriggerWindowDisabledMidFl
 
 	t.Run("选卡失败遇到并发failed原卡指纹时不擦除指纹并继续拒绝切卡", func(t *testing.T) {
 		service, repo, quota := newFixture()
-		cycleHash := shortOpenAIAutoResetHash(openAIAutoResetCycleSeed(quota.usage))
+		cycleHash := shortOpenAIAutoResetHash("credit:credit-other")
 		credit1Hash := shortOpenAIAutoResetHash("credit-other")
 		quota.queryHook = func() {
 			repo.setExtraForTest(OpenAIAutoResetCreditStateExtraKey, &OpenAIAutoResetCreditState{

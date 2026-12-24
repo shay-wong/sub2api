@@ -20,8 +20,9 @@ const (
 	OpenAIAutoResetCreditExpiryMinutesExtraKey = "auto_reset_credit_expiry_minutes"
 	OpenAIAutoResetCreditStateExtraKey         = "codex_auto_reset_credit_state"
 
-	openAIAutoResetCreditDefaultThreshold = 1.0
-	openAIAutoResetCreditMinimumThreshold = 0.001
+	openAIAutoResetCreditDefaultThreshold     = 1.0
+	openAIAutoResetCreditMinimumThreshold     = 0.001
+	openAIAutoResetCreditDefaultExpiryMinutes = 60
 )
 
 // OpenAIAutoResetCreditConfig 是账号级自动用卡配置。阈值采用 0-1 比例，
@@ -42,7 +43,7 @@ func ResolveOpenAIAutoResetCreditConfig(account *Account) OpenAIAutoResetCreditC
 	config := OpenAIAutoResetCreditConfig{
 		Threshold5h:   openAIAutoResetCreditDefaultThreshold,
 		Threshold7d:   openAIAutoResetCreditDefaultThreshold,
-		ExpiryMinutes: 60,
+		ExpiryMinutes: openAIAutoResetCreditDefaultExpiryMinutes,
 	}
 	if !isOpenAIAutoResetCreditAccount(account) || account.Extra == nil {
 		return config
@@ -51,7 +52,7 @@ func ResolveOpenAIAutoResetCreditConfig(account *Account) OpenAIAutoResetCreditC
 	config.Enabled, _ = account.Extra[OpenAIAutoResetCreditEnabledExtraKey].(bool)
 	config.Disabled5h = resolveAccountExtraBool(account.Extra, OpenAIAutoResetCredit5hDisabledExtraKey)
 	config.Disabled7d = resolveAccountExtraBool(account.Extra, OpenAIAutoResetCredit7dDisabledExtraKey)
-	config.ExpiryEnabled = resolveAccountExtraBool(account.Extra, OpenAIAutoResetCreditExpiryEnabledExtraKey)
+	config.ExpiryEnabled, _ = account.Extra[OpenAIAutoResetCreditExpiryEnabledExtraKey].(bool)
 	if value, ok := parseOpenAIAutoResetThreshold(account.Extra[OpenAIAutoResetCreditExpiryMinutesExtraKey]); ok && validOpenAIAutoResetExpiryMinutes(value) {
 		config.ExpiryMinutes = int(value)
 	}
@@ -69,7 +70,7 @@ func isOpenAIAutoResetCreditAccount(account *Account) bool {
 }
 
 // normalizeOpenAIAutoResetCreditExtra 校验管理请求中的配置并剥离服务运行态。
-// enabled=true 时补齐两个 100% 默认阈值；关闭时保留已设置阈值，方便再次开启。
+// enabled=true 时补齐两个 100% 默认阈值；未配置条件的旧账号默认启用两个窗口。
 func normalizeOpenAIAutoResetCreditExtra(platform, accountType string, isShadow bool, extra map[string]any) (map[string]any, error) {
 	if extra == nil {
 		return nil, nil
@@ -80,32 +81,12 @@ func normalizeOpenAIAutoResetCreditExtra(platform, accountType string, isShadow 
 	_, hasEnabled := normalized[OpenAIAutoResetCreditEnabledExtraKey]
 	_, has5h := normalized[OpenAIAutoResetCredit5hThresholdExtraKey]
 	_, has7d := normalized[OpenAIAutoResetCredit7dThresholdExtraKey]
-	_, hasExpiryMinutes := normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey]
-	boolKeys := []string{OpenAIAutoResetCredit5hDisabledExtraKey, OpenAIAutoResetCredit7dDisabledExtraKey, OpenAIAutoResetCreditExpiryEnabledExtraKey}
-	hasPolicy := hasExpiryMinutes
-	for _, key := range boolKeys {
-		if _, ok := normalized[key]; ok {
-			hasPolicy = true
-		}
-	}
-	if !hasEnabled && !has5h && !has7d && !hasPolicy {
+	_, hasDisabled5h := normalized[OpenAIAutoResetCredit5hDisabledExtraKey]
+	_, hasDisabled7d := normalized[OpenAIAutoResetCredit7dDisabledExtraKey]
+	_, hasExpiryEnabled := normalized[OpenAIAutoResetCreditExpiryEnabledExtraKey]
+	expiryMinutes, hasExpiryMinutes := normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey]
+	if !hasEnabled && !has5h && !has7d && !hasDisabled5h && !hasDisabled7d && !hasExpiryEnabled && !hasExpiryMinutes {
 		return normalized, nil
-	}
-	for _, key := range boolKeys {
-		if value, ok := normalized[key]; ok {
-			if _, valid := value.(bool); !valid {
-				return nil, infraerrors.BadRequest("OPENAI_AUTO_RESET_CREDIT_ENABLED_INVALID", key+" must be a boolean")
-			}
-		}
-	}
-	if hasExpiryMinutes {
-		value, ok := parseOpenAIAutoResetThreshold(normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey])
-		if !ok || !validOpenAIAutoResetExpiryMinutes(value) {
-			return nil, infraerrors.BadRequest("OPENAI_AUTO_RESET_CREDIT_EXPIRY_INVALID", "auto_reset_credit_expiry_minutes must be an integer between 1 and 525600")
-		}
-		normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey] = int(value)
-	} else if normalized[OpenAIAutoResetCreditExpiryEnabledExtraKey] == true {
-		normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey] = 60
 	}
 	if platform != PlatformOpenAI || accountType != AccountTypeOAuth || isShadow {
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_ACCOUNT_INVALID", "automatic reset credits are only supported for OpenAI OAuth parent accounts")
@@ -119,18 +100,43 @@ func normalizeOpenAIAutoResetCreditExtra(platform, accountType string, isShadow 
 		}
 		enabled = value
 	}
-	for key, present := range map[string]bool{
-		OpenAIAutoResetCredit5hThresholdExtraKey: has5h,
-		OpenAIAutoResetCredit7dThresholdExtraKey: has7d,
+	for _, key := range []string{
+		OpenAIAutoResetCredit5hDisabledExtraKey,
+		OpenAIAutoResetCredit7dDisabledExtraKey,
+		OpenAIAutoResetCreditExpiryEnabledExtraKey,
 	} {
-		if !present {
+		if value, ok := normalized[key]; ok {
+			if _, valid := value.(bool); !valid {
+				return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_CONDITION_INVALID", "%s must be a boolean", key)
+			}
+		}
+	}
+	expiryEnabled := normalized[OpenAIAutoResetCreditExpiryEnabledExtraKey] == true
+	if hasExpiryMinutes {
+		value, ok := parseOpenAIAutoResetThreshold(expiryMinutes)
+		if !ok || !validOpenAIAutoResetExpiryMinutes(value) {
+			return nil, infraerrors.BadRequest("OPENAI_AUTO_RESET_CREDIT_EXPIRY_INVALID", "auto_reset_credit_expiry_minutes must be an integer between 1 and 525600")
+		}
+		normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey] = int(value)
+	} else if expiryEnabled {
+		normalized[OpenAIAutoResetCreditExpiryMinutesExtraKey] = openAIAutoResetCreditDefaultExpiryMinutes
+	}
+	if enabled && !expiryEnabled && normalized[OpenAIAutoResetCredit5hDisabledExtraKey] == true && normalized[OpenAIAutoResetCredit7dDisabledExtraKey] == true {
+		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_CONDITION_REQUIRED", "at least one automatic reset credit condition must be selected")
+	}
+	for _, key := range []string{
+		OpenAIAutoResetCredit5hThresholdExtraKey,
+		OpenAIAutoResetCredit7dThresholdExtraKey,
+	} {
+		raw, ok := normalized[key]
+		if !ok {
 			if enabled {
 				normalized[key] = openAIAutoResetCreditDefaultThreshold
 			}
 			continue
 		}
-		value, ok := parseOpenAIAutoResetThreshold(normalized[key])
-		if !ok || !isValidOpenAIAutoResetThreshold(value) {
+		value, valid := parseOpenAIAutoResetThreshold(raw)
+		if !valid || !isValidOpenAIAutoResetThreshold(value) {
 			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_THRESHOLD_INVALID", "%s must be between 0.001 and 1.0", key)
 		}
 		normalized[key] = value

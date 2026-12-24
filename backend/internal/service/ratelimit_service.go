@@ -2301,6 +2301,22 @@ func (s *RateLimitService) RecoverAccountState(ctx context.Context, accountID in
 		return nil, err
 	}
 
+	// A confirmed automatic quota reset only recovers the quota window. A 429
+	// may exist solely in the gateway; unrelated auth and model blocks stay put.
+	if confirmedAt, ok := ctx.Value(openAIAutoResetContextKey{}).(time.Time); ok {
+		if !isOpenAIAutoResetCreditAccount(account) {
+			return nil, ErrAccountNotFound
+		}
+		if confirmedAt.IsZero() || (account.RateLimitedAt != nil && account.RateLimitedAt.After(confirmedAt)) {
+			return &SuccessfulTestRecoveryResult{}, nil
+		}
+		blocker, _ := s.runtimeBlocker.(accountRateLimitRuntimeBlocker)
+		if err := clearOpenAIRateLimitAfterReset(ctx, accountID, s.accountRepo, blocker, confirmedAt); err != nil {
+			return nil, err
+		}
+		return &SuccessfulTestRecoveryResult{ClearedRateLimit: true}, nil
+	}
+
 	result := &SuccessfulTestRecoveryResult{}
 	if account.Status == StatusError {
 		if err := s.accountRepo.ClearError(ctx, accountID); err != nil {

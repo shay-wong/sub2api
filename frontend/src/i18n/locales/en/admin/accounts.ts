@@ -1250,7 +1250,8 @@ export default {
 	  },
       autoResetCredit: {
 	    title: 'Automatically use reset credits',
-	    hint: 'Uses the earliest-expiring available credit when any enabled condition is met. Off by default; existing quota-pause rules still apply when no credit is available or reset fails.',
+	    hint: 'Attempts to use the earliest-expiring available credit when any selected condition is met. Off by default; existing quota-pause rules still apply when no credit is available or reset fails.',
+	    conditionRequired: 'Select at least one condition or turn off automatic reset credits.',
 	    threshold5h: '5h usage threshold (%)',
 	    threshold7d: '7d usage threshold (%)',
 	    thresholdHint: 'Only enabled windows can trigger a reset. Enter 0.1–100; both default to 100. Disabling a trigger does not disable quota-based pausing.',
@@ -1261,14 +1262,16 @@ export default {
 	    minutes: 'Minutes',
 	    hours: 'Hours',
 	    days: 'Days',
-	    expiryHint: 'Consumes a credit within the expiry lead time, even with zero usage. Checked every minute while the service is running; not an exact-time guarantee. Enter a whole number from 1 minute to 365 days. This trigger is off by default.',
+	    expiryHint: 'Attempts to use a credit within the lead time, even with zero usage. Checked every minute while the service is running; not an exact-time guarantee. Enter a whole number from 1 minute to 365 days. This trigger is off by default.',
 	    expiryInvalid: 'Enter a positive whole-number lead time from 1 minute to 365 days.',
 	    expiryPreviewAt: 'Expected expiry trigger:',
 	    expiryPreviewDue: 'The expiry trigger is already due. After saving, the next check will attempt to use a credit.',
 	    expiryPreviewExpiresAt: 'Credit expires:',
 	    expiryPreviewUnavailable: 'Complete expiry details are unavailable. Query quota in the account list, then reopen this editor.',
 	    expiryPreviewHint: 'Preview uses your local time zone ({timezone}) and only the expiry condition. The 5h/7d usage conditions may trigger earlier.',
-	    expiryTrigger: 'Expiring soon'
+	    expiryTrigger: 'Expiring soon',
+	    nothingToReset: 'No quota window needed a reset.',
+	    unconfirmed: 'Reset not confirmed. Check the current quota.'
 	  },
       // Quota control (Anthropic OAuth/SetupToken only)
       quotaControl: {

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +46,12 @@ func TestNormalizeOpenAIAutoResetIndependentPolicies(t *testing.T) {
 	}
 	stripped := stripOpenAIAutoResetCreditManagedExtra(normalized, true)
 	require.Empty(t, stripped)
+	extra[OpenAIAutoResetCreditExpiryMinutesExtraKey] = 60
+	extra[OpenAIAutoResetCreditExpiryEnabledExtraKey] = false
+	_, err = normalizeOpenAIAutoResetCreditExtra(PlatformOpenAI, AccountTypeOAuth, false, extra)
+	require.Error(t, err, "a saved lead time alone does not enable expiry")
+	extra[OpenAIAutoResetCreditExpiryEnabledExtraKey] = "true"
+	require.False(t, ResolveOpenAIAutoResetCreditConfig(&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: extra}).ExpiryEnabled)
 }
 
 func TestOpenAIQuotaAutoResetDisabledWindowsPreservePause(t *testing.T) {
@@ -120,6 +129,178 @@ func TestOpenAIQuotaAutoResetExpiryUsesCardWithoutUsageAndAcrossCycles(t *testin
 	require.Equal(t, int32(1), quota.resetCalls.Load(), "quota cycle changes cannot redeem the same card again")
 }
 
+type resetRecoveryCounter struct{ calls int }
+
+func (r *resetRecoveryCounter) RecoverAccountState(context.Context, int64, AccountRecoveryOptions) (*SuccessfulTestRecoveryResult, error) {
+	r.calls++
+	return &SuccessfulTestRecoveryResult{}, nil
+}
+
+func TestOpenAIQuotaAutoResetRequiresConfirmedReset(t *testing.T) {
+	for _, tc := range []struct {
+		code    string
+		windows int
+		want    string
+	}{
+		{"nothing_to_reset", 0, "OPENAI_AUTO_RESET_NOTHING_TO_RESET"},
+		{" NOTHING_TO_RESET ", 1, "OPENAI_AUTO_RESET_NOTHING_TO_RESET"},
+		{"ok", 0, "OPENAI_AUTO_RESET_UNCONFIRMED"},
+		{"", 0, "OPENAI_AUTO_RESET_UNCONFIRMED"},
+		{"no_credit", 0, "NO_RESET_CREDIT"},
+		{"ok", 1, ""},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			svc, repo, quota := newResetExpiryTestFixture(t)
+			recovery := &resetRecoveryCounter{}
+			svc.recoverer = recovery
+			quota.resetResult = &OpenAIQuotaResetResult{Code: tc.code, WindowsReset: tc.windows}
+			require.NoError(t, svc.evaluateAccount(t.Context(), 501))
+			state := repo.stateForTest()
+			require.Equal(t, tc.want, state.ErrorCode)
+			require.Equal(t, "expiry", state.TriggerWindow)
+			if tc.want == "" {
+				require.Equal(t, OpenAIAutoResetStatusSuccess, state.Status)
+				require.Equal(t, 1, recovery.calls)
+				return
+			}
+			if tc.code == "no_credit" {
+				require.Equal(t, OpenAIAutoResetStatusNoCredit, state.Status)
+				require.Zero(t, state.AvailableCount)
+			} else {
+				require.Equal(t, OpenAIAutoResetStatusFailed, state.Status)
+				require.Equal(t, 1, state.AvailableCount)
+			}
+			require.EqualValues(t, 1, quota.queryCalls.Load(), "no post-reset refresh")
+			require.NoError(t, svc.evaluateAccount(t.Context(), 501))
+			require.EqualValues(t, 1, quota.resetCalls.Load(), "do not resubmit a completed request")
+			require.Equal(t, tc.want, repo.stateForTest().ErrorCode)
+			require.Zero(t, recovery.calls)
+		})
+	}
+}
+
+type autoResetClaimHook struct {
+	*inMemoryIdempotencyRepo
+	onClaim func()
+}
+
+func (r *autoResetClaimHook) CreateProcessing(ctx context.Context, record *IdempotencyRecord) (bool, error) {
+	created, err := r.inMemoryIdempotencyRepo.CreateProcessing(ctx, record)
+	if created {
+		r.onClaim()
+	}
+	return created, err
+}
+
+func TestOpenAIQuotaAutoResetRechecksExpiryAfterClaim(t *testing.T) {
+	for _, mode := range []string{"disabled", "shortened", "unschedulable", "switched to api key"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, repo, quota := newResetExpiryTestFixture(t)
+			claims := &autoResetClaimHook{newInMemoryIdempotencyRepo(), func() {
+				switch mode {
+				case "disabled":
+					repo.setExtraForTest(OpenAIAutoResetCreditExpiryEnabledExtraKey, false)
+				case "shortened":
+					repo.setExtraForTest(OpenAIAutoResetCreditExpiryMinutesExtraKey, 1)
+				case "unschedulable":
+					repo.account.Schedulable = false
+				case "switched to api key":
+					repo.account.Type = AccountTypeAPIKey
+					stripOpenAIAutoResetCreditManagedExtra(repo.account.Extra, true)
+				}
+			}}
+			svc.idempotency = NewIdempotencyCoordinator(claims, DefaultIdempotencyConfig())
+			require.NoError(t, svc.evaluateAccount(t.Context(), 501))
+			require.Zero(t, quota.resetCalls.Load())
+			if mode == "switched to api key" {
+				require.Nil(t, repo.stateForTest())
+				return
+			}
+			require.Equal(t, OpenAIAutoResetStatusAvailable, repo.stateForTest().Status)
+			require.Empty(t, repo.stateForTest().AttemptCreditHash)
+		})
+	}
+}
+
+func TestOpenAIQuotaAutoResetLegacyAndExpiredPins(t *testing.T) {
+	for _, status := range []string{OpenAIAutoResetStatusAvailable, OpenAIAutoResetStatusNoCredit, OpenAIAutoResetStatusFailed} {
+		t.Run(status, func(t *testing.T) {
+			svc, repo, quota := newResetExpiryTestFixture(t)
+			old := &OpenAIAutoResetCreditState{
+				Status: status, AttemptCreditHash: shortOpenAIAutoResetHash("old-card"),
+				AttemptCycleHash: "legacy-cycle", CheckedAt: time.Now().Add(-time.Hour).Format(time.RFC3339),
+			}
+			if status == OpenAIAutoResetStatusFailed {
+				old.AttemptUntil = time.Now().Add(-time.Minute).Format(time.RFC3339)
+			}
+			repo.setExtraForTest(OpenAIAutoResetCreditStateExtraKey, old)
+			require.NoError(t, svc.evaluateAccount(t.Context(), 501))
+			require.EqualValues(t, 1, quota.resetCalls.Load())
+			require.Equal(t, "expiry-card", quota.resetArgs[0][0])
+		})
+	}
+}
+
+func TestOpenAIQuotaAutoResetCacheFailureDoesNotRepeatRecovery(t *testing.T) {
+	svc, repo, quota := newResetExpiryTestFixture(t)
+	recovery := &resetRecoveryCounter{}
+	svc.recoverer = recovery
+	quota.queryHook = func() {
+		if quota.queryCalls.Load() == 2 {
+			quota.queryErr = errors.New("post-reset refresh failed")
+		}
+	}
+	require.Error(t, svc.evaluateAccount(t.Context(), 501))
+	require.Equal(t, OpenAIQuotaResetWarningCacheRefreshFailed, repo.stateForTest().ErrorCode)
+	quota.queryErr = nil
+	require.NoError(t, svc.evaluateAccount(t.Context(), 501))
+	require.Equal(t, 1, recovery.calls)
+	require.EqualValues(t, 1, quota.resetCalls.Load())
+}
+
+func TestOpenAIQuotaAutoResetRechecksExpiryBeforePOST(t *testing.T) {
+	account := &Account{
+		ID: 501, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"chatgpt_account_id": "account-targeted"},
+		Extra: map[string]any{
+			OpenAIAutoResetCreditEnabledExtraKey:       true,
+			OpenAIAutoResetCreditExpiryEnabledExtraKey: true,
+			OpenAIAutoResetCreditExpiryMinutesExtraKey: 60,
+		},
+	}
+	repo := &stubQuotaAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	tokens := &stubQuotaTokenCache{tokens: map[string]string{OpenAITokenCacheKey(account): "fake-token"}}
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+	}))
+	defer srv.Close()
+	svc := NewOpenAIQuotaService(repo, nil, NewOpenAITokenProvider(repo, tokens, nil), newQuotaRedirectingFactory(srv), nil)
+	guard := openAIAutoResetGuard{expiresAt: time.Now().Add(30 * time.Minute), expiryOnly: true}
+	require.True(t, guard.allows(account, time.Now()))
+	require.False(t, guard.allows(account, guard.expiresAt))
+	ctx := context.WithValue(t.Context(), openAIAutoResetGuardKey{}, guard)
+	account.Extra[OpenAIAutoResetCreditExpiryMinutesExtraKey] = 1
+	_, err := svc.ResetCreditTargeted(ctx, account.ID, "target-credit", "redeem-1")
+	require.ErrorIs(t, err, errOpenAIAutoResetCanceled)
+	require.Zero(t, posts.Load())
+}
+
+func TestOpenAIQuotaAutoResetCandidateOrderAndAmbiguity(t *testing.T) {
+	now := time.Now()
+	due := now.Add(time.Minute).Format(time.RFC3339)
+	a := openAIAutoResetCreditCandidate{ID: "a", ExpiresAt: due}
+	b := openAIAutoResetCreditCandidate{ID: "b", ExpiresAt: due}
+	expired := openAIAutoResetCreditCandidate{ID: "expired", ExpiresAt: now.Add(-time.Minute).Format(time.RFC3339)}
+	for _, cards := range [][]openAIAutoResetCreditCandidate{{b, a}, {a, b}, {expired, b, a}} {
+		got, err := selectOpenAIAutoResetCandidate(cards, 2, nil, now)
+		require.NoError(t, err)
+		require.Equal(t, "a", got.ID)
+	}
+	_, err := selectOpenAIAutoResetCandidate([]openAIAutoResetCreditCandidate{a, a}, 2, nil, now)
+	require.Error(t, err)
+}
+
 func TestOpenAIQuotaAutoResetExpiryRechecksCurrentPolicyAndFreshDetails(t *testing.T) {
 	for _, mode := range []string{"disabled", "lead shortened", "expired", "no credit"} {
 		t.Run(mode, func(t *testing.T) {
@@ -145,10 +326,10 @@ func TestOpenAIQuotaAutoResetExpiryRechecksCurrentPolicyAndFreshDetails(t *testi
 func TestOpenAIQuotaAutoResetCandidateSkipsExpiredButPreservesUncertainCard(t *testing.T) {
 	now := time.Now()
 	candidates := []openAIAutoResetCreditCandidate{{ID: "expired", ExpiresAt: now.Add(-time.Minute).Format(time.RFC3339)}, {ID: "valid", ExpiresAt: now.Add(time.Hour).Format(time.RFC3339)}}
-	got, err := selectOpenAIAutoResetCandidate(candidates, 2, nil, "cycle", now)
+	got, err := selectOpenAIAutoResetCandidate(candidates, 2, nil, now)
 	require.NoError(t, err)
 	require.Equal(t, "valid", got.ID)
-	_, err = selectOpenAIAutoResetCandidate(candidates, 2, &OpenAIAutoResetCreditState{Status: OpenAIAutoResetStatusFailed, AttemptCreditHash: shortOpenAIAutoResetHash("missing"), AttemptCycleHash: "old-cycle"}, "new-cycle", now)
+	_, err = selectOpenAIAutoResetCandidate(candidates, 2, &OpenAIAutoResetCreditState{Status: OpenAIAutoResetStatusFailed, AttemptCreditHash: shortOpenAIAutoResetHash("missing"), AttemptCycleHash: "old-cycle"}, now)
 	require.Error(t, err)
 }
 

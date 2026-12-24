@@ -352,17 +352,22 @@ func (s *OpenAIGatewayService) BlockAccountScheduling(account *Account, until ti
 	_, _ = s.blockAccountSchedulingLocked(account, until, reason)
 }
 
+type openAIRuntimeRateLimit struct {
+	setAt time.Time
+	until time.Time
+}
+
 func (s *OpenAIGatewayService) blockAccountSchedulingRateLimitLocked(accountID int64, until time.Time) {
 	now := time.Now()
 	if until.IsZero() || !until.After(now) {
 		until = now.Add(openAIStopSchedulingBridgeCooldown)
 	}
 	if current, ok := s.openaiAccountRuntimeRateLimitUntil.Load(accountID); ok {
-		if currentUntil, valid := current.(time.Time); valid && currentUntil.After(until) {
-			until = currentUntil
+		if limit, valid := current.(openAIRuntimeRateLimit); valid && limit.until.After(until) {
+			until = limit.until
 		}
 	}
-	s.openaiAccountRuntimeRateLimitUntil.Store(accountID, until)
+	s.openaiAccountRuntimeRateLimitUntil.Store(accountID, openAIRuntimeRateLimit{setAt: now, until: until})
 }
 
 func (s *OpenAIGatewayService) openAIAccountRuntimeBlockLock(accountID int64) *sync.Mutex {
@@ -424,12 +429,22 @@ func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
 }
 
 func (s *OpenAIGatewayService) ClearAccountRateLimitSchedulingBlock(accountID int64) {
+	s.ClearAccountRateLimitSchedulingBlockBefore(accountID, time.Time{})
+}
+
+func (s *OpenAIGatewayService) ClearAccountRateLimitSchedulingBlockBefore(accountID int64, confirmedAt time.Time) {
 	if s == nil || accountID <= 0 {
 		return
 	}
 	mu := s.openAIAccountRuntimeBlockLock(accountID)
 	mu.Lock()
 	defer mu.Unlock()
+	if !confirmedAt.IsZero() {
+		value, _ := s.openaiAccountRuntimeRateLimitUntil.Load(accountID)
+		if limit, ok := value.(openAIRuntimeRateLimit); ok && limit.setAt.After(confirmedAt) {
+			return
+		}
+	}
 	s.openaiAccountRuntimeRateLimitUntil.Delete(accountID)
 }
 
@@ -453,8 +468,8 @@ func (s *OpenAIGatewayService) isOpenAIAccountRuntimeBlocked(account *Account) b
 	if !ok {
 		return false
 	}
-	cooldownUntil, ok := value.(time.Time)
-	if ok && cooldownUntil.After(now) {
+	limit, ok := value.(openAIRuntimeRateLimit)
+	if ok && limit.until.After(now) {
 		return true
 	}
 	s.openaiAccountRuntimeRateLimitUntil.Delete(account.ID)

@@ -2583,13 +2583,18 @@ func (r *accountRepository) ClearRateLimitIfObserved(ctx context.Context, id int
 	return true, nil
 }
 
-func (r *accountRepository) ClearOpenAIRateLimit(ctx context.Context, id int64) error {
-	updated, err := r.client.Account.Update().
-		Where([]dbpredicate.Account{
-			dbaccount.IDEQ(id),
-			dbaccount.PlatformEQ(service.PlatformOpenAI),
-			dbaccount.TypeEQ(service.AccountTypeOAuth),
-		}...).
+func (r *accountRepository) ClearOpenAIRateLimit(ctx context.Context, id int64, confirmedAt time.Time) error {
+	update := r.client.Account.Update().Where(
+		dbaccount.IDEQ(id),
+		dbaccount.PlatformEQ(service.PlatformOpenAI),
+		dbaccount.TypeEQ(service.AccountTypeOAuth),
+	)
+	// Manual resets have no cutoff. Automatic recovery must not clear a newer
+	// 429 that arrived between reading the account and applying this update.
+	if !confirmedAt.IsZero() {
+		update.Where(dbaccount.Or(dbaccount.RateLimitedAtIsNil(), dbaccount.RateLimitedAtLTE(confirmedAt)))
+	}
+	updated, err := update.
 		ClearRateLimitedAt().
 		ClearRateLimitResetAt().
 		Save(ctx)

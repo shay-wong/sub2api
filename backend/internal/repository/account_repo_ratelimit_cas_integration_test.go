@@ -11,6 +11,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAccountRepositoryClearOpenAIRateLimitPreservesNewer429(t *testing.T) {
+	ctx := t.Context()
+	tx := testEntTx(t)
+	repo := newAccountRepositoryWithSQL(tx.Client(), tx, nil)
+	acct := mustCreateAccount(t, tx.Client(), &service.Account{
+		Name: "reset-credit-cutoff", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "test-token"},
+	})
+	require.NoError(t, repo.SetRateLimited(ctx, acct.ID, time.Now().Add(time.Hour)))
+	limited, err := repo.GetByID(ctx, acct.ID)
+	require.NoError(t, err)
+	require.NotNil(t, limited.RateLimitedAt)
+	require.NotNil(t, limited.RateLimitResetAt)
+
+	// An earlier confirmation cannot clear the current limit or signal recovery.
+	require.ErrorIs(t, repo.ClearOpenAIRateLimit(ctx, acct.ID, limited.RateLimitedAt.Add(-time.Second)), service.ErrAccountNotFound)
+	current, err := repo.GetByID(ctx, acct.ID)
+	require.NoError(t, err)
+	require.Equal(t, limited.RateLimitedAt, current.RateLimitedAt)
+	require.Equal(t, limited.RateLimitResetAt, current.RateLimitResetAt)
+
+	// The cutoff is inclusive. A retry with no persisted 429 must also succeed
+	// so the caller can remove a runtime-only block.
+	require.NoError(t, repo.ClearOpenAIRateLimit(ctx, acct.ID, *limited.RateLimitedAt))
+	cleared, err := repo.GetByID(ctx, acct.ID)
+	require.NoError(t, err)
+	require.Nil(t, cleared.RateLimitedAt)
+	require.Nil(t, cleared.RateLimitResetAt)
+	require.NoError(t, repo.ClearOpenAIRateLimit(ctx, acct.ID, *limited.RateLimitedAt))
+
+	require.NoError(t, repo.SetRateLimited(ctx, acct.ID, time.Now().Add(time.Hour)))
+	require.NoError(t, repo.ClearOpenAIRateLimit(ctx, acct.ID, time.Time{}))
+}
+
 // TestAccountRepositorySetRateLimitedIfUnchanged exercises the atomic generation
 // CAS backing the Ollama Cloud usage probe write-back (SetRateLimitedIfUnchanged).
 // It must only write when the row still carries the exact UpdatedAt /
