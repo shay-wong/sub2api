@@ -125,22 +125,13 @@ class ReleaseMatrixTest(unittest.TestCase):
 
     def test_tag_push_requires_committed_version_to_match_tag(self):
         release.VERSION_FILE.write_text('9.8.6\n')
-        args = argparse.Namespace(ref='v9.8.7', dry_run=False, simple=False, allow_version_mismatch=False)
+        args = argparse.Namespace(ref='v9.8.7', dry_run=False, simple=False, fork=False)
         with patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
             with self.assertRaisesRegex(ValueError, "is '9.8.6', expected '9.8.7'"):
                 release.plan(args)
 
-    def test_manual_release_of_older_tag_warns_and_uses_tag_version(self):
-        release.VERSION_FILE.write_text('9.8.6\n')
-        args = argparse.Namespace(ref='v9.8.7', dry_run=False, simple=False, allow_version_mismatch=True)
-        with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs'}), patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
-            release.plan(args)
-        output = dict(line.split('=', 1) for line in Path('outputs').read_text().splitlines())
-        self.assertEqual(output['version'], '9.8.7')
-        self.assertEqual(release.VERSION_FILE.read_text(), '9.8.7\n')
-
     def test_plan_requires_a_tag_for_publication(self):
-        args = argparse.Namespace(ref='main', dry_run=False, simple=False, allow_version_mismatch=False)
+        args = argparse.Namespace(ref='main', dry_run=False, simple=False, fork=False)
         with patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
             with self.assertRaisesRegex(ValueError, 'version tag'):
                 release.plan(args)
@@ -148,6 +139,126 @@ class ReleaseMatrixTest(unittest.TestCase):
         with patch.object(subprocess, 'check_output', side_effect=['a' * 40 + '\n', 'b' * 40 + '\n']):
             with self.assertRaisesRegex(ValueError, 'does not match'):
                 release.plan(args)
+
+    def fork_repo(self):
+        # Only local Git fixtures: upstream and origin/stable have different VERSION files.
+        release.git('init', '-q', '-b', 'main')
+        release.git('config', 'user.name', 'Test')
+        release.git('config', 'user.email', 'release@example.invalid')
+        release.git('config', 'commit.gpgSign', 'false')
+        release.git('config', 'tag.gpgSign', 'false')
+        release.git('add', str(release.VERSION_FILE))
+        release.git('commit', '-qm', 'upstream')
+        release.git('tag', 'v9.8.7')
+        release.git('switch', '-qc', 'stable')
+        release.VERSION_FILE.write_text('9.8.7-fork.1\n')
+        release.git('commit', '-qam', 'fork')
+        release.git('update-ref', 'refs/remotes/origin/stable', 'HEAD')
+        release.git('tag', 'v9.8.7-fork.1')
+        release.git('tag', 'v9.8.7-fork.2')
+        release.git('tag', '-a', 'v9.8.7-fork.3', '-m', 'release')
+        upstream = patch.object(release, 'UPSTREAM', str(Path.cwd()))
+        upstream.start()
+        self.addCleanup(upstream.stop)
+
+    def test_fork_tag_sets_build_version_without_moving_tag(self):
+        self.fork_repo()
+        args = argparse.Namespace(ref='v9.8.7-fork.3', dry_run=False, simple=False, fork=True)
+        with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs'}):
+            release.plan(args)
+        output = dict(line.split('=', 1) for line in Path('outputs').read_text().splitlines())
+        self.assertEqual(output['tag'], args.ref)
+        self.assertEqual(output['version'], '9.8.7-fork.3')
+        self.assertEqual(release.VERSION_FILE.read_text(), '9.8.7-fork.3\n')
+        self.assertEqual(release.git('show', f'{args.ref}:{release.VERSION_FILE}'), '9.8.7-fork.1')
+
+    def test_first_fork_tag_builds_from_new_plain_upstream_version(self):
+        self.fork_repo()
+        release.VERSION_FILE.write_text('9.8.8\n')
+        release.git('commit', '-qam', 'merged upstream bump')
+        release.git('update-ref', 'refs/heads/main', 'HEAD')
+        release.git('update-ref', 'refs/remotes/origin/stable', 'HEAD')
+        release.git('tag', 'v9.8.8')
+        release.git('tag', 'v9.8.8-fork.1')
+        args = argparse.Namespace(ref='v9.8.8-fork.1', dry_run=False, simple=False, fork=True)
+        with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs'}):
+            release.plan(args)
+        self.assertEqual(release.VERSION_FILE.read_text(), '9.8.8-fork.1\n')
+
+    def test_fork_tag_rejects_invalid_stale_skipped_and_wrong_base_revisions(self):
+        self.fork_repo()
+        for tag in ('v9.8.7', 'v9.8.7-fork.0', 'v9.8.7-fork.01', 'v9.8.7-fork.2'):
+            with self.subTest(tag=tag):
+                with self.assertRaises(ValueError):
+                    release.check_fork(tag)
+        release.git('tag', 'v9.8.8-fork.1')
+        with self.assertRaisesRegex(ValueError, 'incompatible'):
+            release.check_fork('v9.8.8-fork.1')
+        release.git('tag', 'v9.8.7-fork.5')
+        with self.assertRaisesRegex(ValueError, 'next fork revision'):
+            release.check_fork('v9.8.7-fork.5')
+        self.assertEqual(release.check_fork('v9.8.7-fork.3'), release.git('rev-parse', 'HEAD'))
+        self.assertEqual(release.VERSION_FILE.read_text(), '9.8.7-fork.1\n')
+
+    def test_new_revision_cannot_roll_back_published_code(self):
+        self.fork_repo()
+        release.git('switch', '-q', '--detach', 'main')
+        release.git('tag', 'v9.8.7-fork.4')
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.check_fork('v9.8.7-fork.4')
+
+    def test_fork_tag_requires_stable_ancestry_and_matching_upstream(self):
+        self.fork_repo()
+        release.git('commit', '--allow-empty', '-qm', 'not on stable')
+        release.git('tag', 'v9.8.7-fork.4')
+        with self.assertRaisesRegex(ValueError, 'checkout does not match'):
+            release.check_fork('v9.8.7-fork.3')
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.check_fork('v9.8.7-fork.4')
+        release.VERSION_FILE.write_text('9.8.8\n')
+        release.git('commit', '-qam', 'inconsistent base')
+        release.git('update-ref', 'refs/remotes/origin/stable', 'HEAD')
+        release.git('tag', 'v9.8.8-fork.1')
+        with self.assertRaisesRegex(ValueError, 'merged upstream'):
+            release.check_fork('v9.8.8-fork.1')
+
+    def test_only_new_fork_tags_publish_and_sync_stable(self):
+        workflows = ROOT / '.github/workflows'
+        self.assertFalse((workflows / 'stable-fork-release.yml').exists())
+        workflow = yaml.load((workflows / 'release.yml').read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(workflow['on']), {'push', 'workflow_dispatch'})
+        self.assertEqual(workflow['on']['push'], {'tags': ['v[0-9]+.[0-9]+.[0-9]+-fork.[0-9]+']})
+        self.assertIn("github.event_name != 'push'", workflow['env']['DRY_RUN'])
+        self.assertIn("github.event_name == 'workflow_dispatch'", workflow['env']['SIMPLE_RELEASE'])
+        self.assertIn('github.event.created && !github.event.deleted', workflow['jobs']['prepare']['if'])
+        steps = workflow['jobs']['build-binaries']['steps']
+        self.assertTrue(any(step.get('with', {}).get('name') == 'version-file'
+                            and step['with']['path'] == 'backend/cmd/server/' for step in steps))
+        sync = workflow['jobs']['sync-version-file']
+        self.assertIn("github.event_name == 'push'", sync['if'])
+        self.assertIn("needs.release.result == 'success'", sync['if'])
+        self.assertEqual(sync['steps'][0]['with']['ref'], 'stable')
+
+    def test_sync_only_updates_stable_once_and_never_overwrites_a_concurrent_bump(self):
+        self.fork_repo()
+        release.git('init', '-q', '--bare', 'origin.git')
+        release.git('remote', 'add', 'origin', str(Path('origin.git').resolve()))
+        workflow = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())
+        script = workflow['jobs']['sync-version-file']['steps'][-1]['run']
+        sha = release.git('rev-parse', 'HEAD')
+        env = {**os.environ, 'GIT_ALLOW_PROTOCOL': 'file', 'RELEASE_SHA': sha,
+               'STABLE_VERSION': '9.8.7-fork.1', 'RELEASE_VERSION': '9.8.7-fork.3'}
+        subprocess.run(['bash', '-c', script], env=env, check=True, capture_output=True)
+        released = release.git('rev-parse', 'HEAD')
+        self.assertNotEqual(released, sha)
+        self.assertEqual(release.git('diff', '--name-only', sha, released), str(release.VERSION_FILE))
+        self.assertEqual(release.git('--git-dir=origin.git', 'show', f'stable:{release.VERSION_FILE}'),
+                         '9.8.7-fork.3')
+        self.assertEqual(release.git('rev-parse', 'v9.8.7-fork.3^{commit}'), sha)
+        for version in ('9.8.7-fork.3', '9.8.7-fork.2'):
+            env['RELEASE_VERSION'] = version
+            subprocess.run(['bash', '-c', script], env=env, check=True, capture_output=True)
+            self.assertEqual(release.git('rev-parse', 'HEAD'), released)
 
     def test_dry_run_plan_resolves_matrix_without_a_new_tag(self):
         with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs', 'GITHUB_REPOSITORY_OWNER': 'ExampleOwner'}), patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):

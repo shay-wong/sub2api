@@ -47,9 +47,9 @@ npm install -g pnpm
 
 | Workflow | 触发条件 | 检查内容 |
 |----------|----------|----------|
-| **backend-ci.yml** | push, pull_request | 单元测试 + 集成测试 + golangci-lint v2.13 |
+| **backend-ci.yml** | 分支 push、pull_request、手动运行 | 单元测试 + 集成测试 + golangci-lint |
 | **security-scan.yml** | push, pull_request, 每周一 | govulncheck + gosec + pnpm audit |
-| **release.yml** | tag `v*` | 构建发布（PR 不触发） |
+| **release.yml** | 新推送 `vX.Y.Z-fork.N`，手动运行仅预演 | 从 `stable` 的提交构建，按 Tag 写入版本，发布成功后回写 `stable`。[发布说明](.github/release-tools/README.md) |
 
 ### CI 要求
 

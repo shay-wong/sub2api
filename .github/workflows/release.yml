@@ -3,69 +3,28 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
-  workflow_call:
-    inputs:
-      tag:
-        description: 'Tag to release (e.g., v1.0.0)'
-        required: true
-        type: string
-      simple_release:
-        description: 'Simple release: only x86_64 GHCR image, skip other artifacts'
-        required: false
-        type: boolean
-        default: false
-      ignore_repository_simple_release:
-        description: 'Ignore repository SIMPLE_RELEASE variable for reusable callers'
-        required: false
-        type: boolean
-        default: false
-      sync_version_branch:
-        description: 'Branch to sync VERSION after a successful release'
-        required: false
-        type: string
-        default: ''
+      - 'v[0-9]+.[0-9]+.[0-9]+-fork.[0-9]+'
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Tag to release (or a branch/ref for dry run)'
-        required: true
-        type: string
       simple_release:
-        description: 'Simple release: only x86_64 GHCR image, skip other artifacts'
-        required: false
-        type: boolean
-        default: false
-      sync_version_branch:
-        description: 'Branch to sync VERSION after a successful release'
-        required: false
-        type: string
-        default: ''
-      dry_run:
-        description: 'Build and verify all selected artifacts without publishing'
-        required: false
-        type: boolean
-        default: false
-      allow_version_mismatch:
-        description: 'Re-release an older tag whose committed VERSION predates the tag (builds with the tag version)'
-        required: false
+        description: 'Dry run only: build just Linux amd64'
         type: boolean
         default: false
 
 concurrency:
-  group: release-${{ github.repository }}
+  group: release-${{ github.repository }}-${{ github.event_name }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
-  SIMPLE_RELEASE: ${{ inputs.simple_release == true || github.event.inputs.simple_release == 'true' || (inputs.ignore_repository_simple_release != true && vars.SIMPLE_RELEASE == 'true') }}
-  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+  SIMPLE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.simple_release }}
+  DRY_RUN: ${{ github.event_name != 'push' }}
 
 jobs:
   prepare:
-    if: ${{ github.event_name != 'push' || !contains(github.ref_name, '-fork.') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted) }}
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
@@ -75,41 +34,26 @@ jobs:
       date: ${{ steps.plan.outputs.date }}
       matrix: ${{ steps.plan.outputs.matrix }}
       simple: ${{ steps.plan.outputs.simple }}
-      dry_run: ${{ steps.plan.outputs.dry_run }}
     steps:
-      - name: Checkout workflow tooling
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
-      - name: Preserve tooling for releases of older tags
-        run: cp -R .github/release-tools "$RUNNER_TEMP/release-tools"
-      - name: Checkout selected application source
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r "$RUNNER_TEMP/release-tools/requirements-release.txt"
+      - run: python -m pip install -r .github/release-tools/requirements-release.txt
       - name: Resolve one source commit and target matrix
         id: plan
-        env:
-          REQUESTED_REF: ${{ inputs.tag || github.ref_name }}
-          ALLOW_VERSION_MISMATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_version_mismatch == true }}
         run: |
-          args=(--ref "$REQUESTED_REF")
+          args=(--ref "$GITHUB_REF_NAME")
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
-          if [[ "$DRY_RUN" == true ]]; then args+=(--dry-run); fi
-          # The tagged commit must already carry the release VERSION. Only an explicit
-          # manual re-release of an older tag may bypass this.
-          if [[ "$ALLOW_VERSION_MISMATCH" == true ]]; then args+=(--allow-version-mismatch); fi
-          python "$RUNNER_TEMP/release-tools/release_matrix.py" plan "${args[@]}"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-tooling
-          path: ${{ runner.temp }}/release-tools/
-          retention-days: 1
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          else
+            args+=(--fork)
+          fi
+          python .github/release-tools/release_matrix.py plan "${args[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: version-file
@@ -117,7 +61,6 @@ jobs:
           retention-days: 1
 
   build-frontend:
-    if: ${{ github.event_name != 'push' || !contains(github.ref_name, '-fork.') }}
     needs: prepare
     runs-on: ubuntu-latest
     steps:
@@ -143,7 +86,6 @@ jobs:
           retention-days: 1
 
   build-binaries:
-    if: ${{ github.event_name != 'push' || !contains(github.ref_name, '-fork.') }}
     needs: [prepare, build-frontend]
     runs-on: ubuntu-latest
     strategy:
@@ -157,10 +99,6 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-tooling
-          path: ${{ runner.temp }}/release-tools/
       - uses: actions/download-artifact@v8
         with:
           name: version-file
@@ -197,12 +135,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r "$RUNNER_TEMP/release-tools/requirements-release.txt"
+      - run: python -m pip install -r .github/release-tools/requirements-release.txt
       - name: Select one GoReleaser target
         env:
           TARGET_OS: ${{ matrix.goos }}
           TARGET_ARCH: ${{ matrix.goarch }}
-        run: python "$RUNNER_TEMP/release-tools/release_matrix.py" config build --goos "$TARGET_OS" --goarch "$TARGET_ARCH" --output "$RUNNER_TEMP/goreleaser.matrix.yaml"
+        run: python .github/release-tools/release_matrix.py config build --goos "$TARGET_OS" --goarch "$TARGET_ARCH" --output "$RUNNER_TEMP/goreleaser.matrix.yaml"
       - name: Build and archive without publishing
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -219,7 +157,7 @@ jobs:
           TARGET_OS: ${{ matrix.goos }}
           TARGET_ARCH: ${{ matrix.goarch }}
           RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-        run: python "$RUNNER_TEMP/release-tools/release_matrix.py" collect --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --goos "$TARGET_OS" --goarch "$TARGET_ARCH" --output matrix-output
+        run: python .github/release-tools/release_matrix.py collect --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --goos "$TARGET_OS" --goarch "$TARGET_ARCH" --output matrix-output
       - uses: actions/upload-artifact@v7
         with:
           name: release-binary-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -240,15 +178,15 @@ jobs:
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   release:
-    if: ${{ github.event_name != 'push' || !contains(github.ref_name, '-fork.') }}
     needs: [prepare, build-binaries]
     runs-on: ubuntu-latest
+    outputs:
+      stable_version: ${{ steps.recheck.outputs.stable_version }}
     permissions:
       contents: write
       packages: write
     env:
       SIMPLE_RELEASE: ${{ needs.prepare.outputs.simple }}
-      DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
@@ -259,22 +197,25 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          name: release-tooling
-          path: ${{ runner.temp }}/release-tools/
-      - uses: actions/download-artifact@v8
-        with:
           pattern: release-binary-*
           path: release-input
           merge-multiple: true
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r "$RUNNER_TEMP/release-tools/requirements-release.txt"
+      - run: python -m pip install -r .github/release-tools/requirements-release.txt
+      - name: Recheck tag before publishing, including on job retries
+        id: recheck
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          python .github/release-tools/release_matrix.py check-fork --ref "$RELEASE_TAG"
+          stable_version=$(git show refs/remotes/origin/stable:backend/cmd/server/VERSION | tr -d '\r\n')
+          echo "stable_version=$stable_version" >> "$GITHUB_OUTPUT"
       - name: Verify complete matrix and prepare Docker contexts
         run: |
           args=(--version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --input release-input --output .release-context)
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
-          python "$RUNNER_TEMP/release-tools/release_matrix.py" contexts "${args[@]}"
+          python .github/release-tools/release_matrix.py contexts "${args[@]}"
       - uses: actions/setup-go@v6
         with:
           go-version-file: backend/go.mod
@@ -346,7 +287,7 @@ jobs:
         env:
           DOCKERHUB_IMAGE: ${{ env.DRY_RUN == 'true' && 'skip' || steps.dockerhub.outputs.image }}
           PUBLISH_ROLLING_TAGS: "true"
-        run: bash "$RUNNER_TEMP/release-tools/release-images.sh"
+        run: bash .github/release-tools/release-images.sh
       - name: Get annotated tag notes
         id: tag_message
         env:
@@ -363,7 +304,7 @@ jobs:
         run: |
           args=(publish --output "$RUNNER_TEMP/goreleaser.publisher.yaml")
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
-          python "$RUNNER_TEMP/release-tools/release_matrix.py" config "${args[@]}"
+          python .github/release-tools/release_matrix.py config "${args[@]}"
       - name: Publish existing archives and release notes
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -376,7 +317,7 @@ jobs:
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
           GITHUB_REPO_OWNER_LOWER: ${{ needs.prepare.outputs.owner_lower }}
-          GITHUB_INSTALL_BRANCH: ${{ contains(needs.prepare.outputs.tag, '-fork.') && 'stable' || github.event.repository.default_branch }}
+          GITHUB_INSTALL_BRANCH: stable
           DOCKERHUB_IMAGE: ${{ steps.dockerhub.outputs.image }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || 'skip' }}
           PUBLISH_ROLLING_TAGS: "true"
@@ -488,39 +429,34 @@ jobs:
 
   sync-version-file:
     needs: [prepare, release]
-    if: ${{ (github.event_name != 'push' || !contains(github.ref_name, '-fork.')) && needs.release.result == 'success' && needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ github.event_name == 'push' && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      REQUESTED_SYNC_VERSION_BRANCH: ${{ inputs.sync_version_branch }}
-      SYNC_VERSION_BRANCH: ${{ inputs.sync_version_branch || github.event.repository.default_branch }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      STABLE_VERSION: ${{ needs.release.outputs.stable_version }}
     steps:
-      - name: Checkout VERSION sync branch
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.sync_version_branch || github.event.repository.default_branch }}
-
-      - name: Sync VERSION file to released tag
+          ref: stable
+          fetch-depth: 0
+      - name: Sync VERSION to stable without moving the tag
         run: |
-          VERSION="$RELEASE_VERSION"
-
-          if [[ "$VERSION" == *-fork.* && -z "$REQUESTED_SYNC_VERSION_BRANCH" ]]; then
-            echo "Fork release version $VERSION has no explicit sync_version_branch; skipping VERSION sync"
+          set -euo pipefail
+          git merge-base --is-ancestor "$RELEASE_SHA" HEAD
+          current=$(tr -d '\r\n' < backend/cmd/server/VERSION)
+          if [[ "$current" == "$RELEASE_VERSION" ]]; then
             exit 0
           fi
-
-          CURRENT_VERSION=$(tr -d '\r\n' < backend/cmd/server/VERSION || true)
-          if [ "$CURRENT_VERSION" = "$VERSION" ]; then
-            echo "VERSION file already matches $VERSION"
+          if [[ "$current" != "$STABLE_VERSION" ]]; then
+            echo "::warning::VERSION changed on stable during publication; skipping sync"
             exit 0
           fi
-
-          echo "$VERSION" > backend/cmd/server/VERSION
-
+          printf '%s\n' "$RELEASE_VERSION" > backend/cmd/server/VERSION
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add backend/cmd/server/VERSION
-          git commit -m "chore: sync VERSION to ${VERSION} [skip ci]"
-          git push origin HEAD:"$SYNC_VERSION_BRANCH"
+          git commit -m "chore: sync VERSION to ${RELEASE_VERSION} [skip ci]"
+          git push origin HEAD:refs/heads/stable

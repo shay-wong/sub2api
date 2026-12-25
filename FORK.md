@@ -18,12 +18,10 @@
 | Fork 分支 | `stable` |
 | 权威上游 | `upstream` -> `git@github.com:Wei-Shaw/sub2api.git` |
 | 上游默认分支 | `main` |
-| 已合并上游提交 / 比较基线 | `f53641e53c8da5efd959595c1eac696bdc0a3a57` |
-| 当前比较范围 | `f53641e53c8da5efd959595c1eac696bdc0a3a57..HEAD` |
+| 已合并上游提交 / 比较基线 | `998890b2d8841464191cea06a297b27d39adb2f6` |
+| 当前比较范围 | `998890b2d8841464191cea06a297b27d39adb2f6..HEAD` |
 
-`upstream/main` 是移动目标。本次合并的 Fork parent 为 `988ec51fd8baeea8a11a2457a2a64a0398c232cc`，上游 parent 为上表基线，共同祖先为 `328db26f450edbdf9f8d4344a3ea903ac6396842`。
-
-本轮合入上游 167 个提交，覆盖 `0.2.25` 和 `0.2.26`。上游新增账号上游错误统计、代理信息、渠道响应模型展示和分组同步。Messages 长请求完成时使用上游的原子比较写入保护并发改绑，Fork 继续按实际选中的组写回。重置卡独立窗口、Ultra Fast 权益降级及细粒度管理员权限继续由 Fork 维护。
+`upstream/main` 是移动目标。最近一次合入上游的 Fork parent 为 `359839df1c3f08afc4578ec9521ad3068f399467`，上游 parent 为上表基线，共同祖先为 `eb78a3370021d777dba47b3c5774e8165c49eea3`，合入 33 个上游提交。
 
 [PR #8622](https://github.com/Wei-Shaw/sub2api/pull/8622) 的 `b2a695d617d490242a39b5f245cf2a50ae5d9993` 已包含于本次上游基线，不再作为待吸收 Fork 能力。生产实现与上游相同，保留提前合入时补充的转义名称与零分配预检回归；不重复注册 normalizer，也不回退 Fork 的选后推理策略。
 
@@ -32,15 +30,13 @@
 | 项目 | 值 |
 | --- | --- |
 | 权威上游版本源 | 上游父提交中的 `backend/cmd/server/VERSION` |
-| Fork 版本源 | `backend/cmd/server/VERSION` |
-| 当前上游版本 | `0.2.26` |
-| 当前 Fork 版本 | `0.2.26-fork.1` |
-| 已存在同基线 Fork tag | 本次核对时 `origin` 尚无 `v0.2.26-fork.*` |
-| 下次发布所需版本 | 已准备 `0.2.26-fork.1`，发布时再次检查远端未占用 |
+| Fork 发布版本源 | 新推送的 `vX.Y.Z-fork.N` tag，去掉前缀 `v` |
+| 当前上游版本 | `0.2.32`（上游 `v0.2.32` 指向上表基线） |
+| 已发布版本与文件 | 本次核对时 `backend/cmd/server/VERSION` 为 `0.2.32-fork.1` |
+| 已占用未发布 | `v0.2.32-fork.2` 在旧流程校验失败，不移动或复用 |
+| 下次发布候选 | `v0.2.32-fork.3`，打 tag 前再次检查远端 |
 
-所有 fork release 必须使用 `<upstream-version>-fork.<N>`。上游版本变化时从 `fork.1` 重新开始；同一上游版本的后续 fork release 从已发布的最高 `N` 递增，不得以 plain upstream version 发布 fork 构建。
-
-上游 `v0.2.26` tag 指向 `9494105c7e350937a61bd78b3f913a5a10867f58`，`f53641e53` 将版本文件同步为 `0.2.26`。发布流水线读取 `HEAD` 与上游 `main` 的共同基线版本，并校验对应的上游稳定 tag。
+仅发布 `<upstream-version>-fork.<N>`。上游版本变化时从 `fork.1` 开始，同一基线按连续序号递增，失败的 tag 仍占号。tag、源码和 `stable` 的基础版本必须匹配已合入上游共同基线的版本，并验证对应上游稳定 tag，不能取远端尚未合入的最新版。
 
 ## 能力索引
 
@@ -145,28 +141,31 @@
 
 ## 4. Fork 发布、版本与更新通道
 
-- 部署脚本的 CI 首选 macOS ARM64。仅在 GitHub 确认托管 runner 分配失败且 ARM 任务没有执行任何步骤时，同一工作流才用 `macos-15-intel` 运行同一组检查。脚本报错时 `shell` 检查失败。配置位于 `.github/workflows/backend-ci.yml`。
+- 部署脚本的 CI 默认使用 `macos-15-intel`；手动运行时可另选 Apple Silicon 检查。配置位于 `.github/workflows/backend-ci.yml`。
 
 - **生命周期**：`长期保留`
 - **原始意图**：从 `stable` 构建 fork 二进制和镜像，复用主 release pipeline，同时保持登录身份、发布目标、rolling tag 和更新检查彼此独立。
-- **行为不变量**：Fork release 使用 `vX.Y.Z-fork.N`；发布 base 必须取自当前检出代码的 `backend/cmd/server/VERSION`，与 `HEAD` 和上游 `main` 共同基线中的版本一致，并验证对应上游稳定 tag，不得取远端最新 tag 替代尚未合并的版本；上游提升 base version 时立即使用新 base 的 `fork.1`，同一 base 后续发布递增 `N`；相同 base version 下 plain release 小于 fork release；只有当前运行版本本身属于 fork channel 时，rollback 才可接受 GitHub 标为 prerelease 的严格 `vX.Y.Z-fork.N`，不得混入 rc/beta 或让 plain upstream channel 跨入 fork；`DOCKERHUB_USERNAME` 只表示登录身份，发布目标由 `DOCKERHUB_NAME`/`DOCKERHUB_IMAGE` 决定；fork release 更新所配置镜像仓库的 rolling tags，不得因 `-fork.N` 后缀跳过 `latest`；Telegram 发布通知中的动态 Markdown 必须完整转义，版本 hashtag 只能包含字母、数字和下划线，并校验 API 返回的 `ok`，不得把发送失败静默记为成功。
-- **当前代码**：`.github/workflows/stable-fork-release.yml`、`.github/workflows/release.yml`、`.goreleaser.yaml`、`backend/cmd/server/VERSION`、`backend/internal/service/update_service.go`、`backend/internal/repository/github_release_service.go`、`deploy/install.sh`。
-- **测试**：`backend/internal/service/update_service_test.go`、`backend/internal/repository/github_release_service_test.go`。
-- **发布矩阵适配**：上游 `0892ef3a9` 的矩阵构建和 dry-run 原样保留；`.github/release-tools/release-images.sh` 读取完整 `DOCKERHUB_IMAGE`，不把仓库路径当登录用户名重复追加 `/sub2api`。本次按维护者决定撤销 `79e237e530c3513961ef084d447ad9404fb73624` 的 Fork rolling tag 禁用规则，保留其镜像路径修复：完整构建为 GHCR 和配置的 DockerHub 仓库发布版本标签并更新 `latest`、主/次版本标签；simple 构建只发布 amd64 GHCR 版本标签和 `latest`。工作流启用 rolling tags；直接调用脚本仍可用 `PUBLISH_ROLLING_TAGS=false` 禁用，dry-run 不推送。当前变更定位：`git log -S'test_custom_fork_image_preserves_path_and_rolling_tag_setting' -- .github/release-tools/test_release_matrix.py`。运行该目录的 Python unittest、`bash -n .github/release-tools/release-images.sh` 和 `actionlint` 验证；这是维护者内部发布兼容，说明位于 `.github/release-tools/README.md`。
+- **发布入口（仅维护者）**：分支 push 跑 CI，不打 tag、不发布。仅新推送 `vX.Y.Z-fork.N` 触发完整发布；手动执行此版工作流只能 dry-run。构建和发布前均核对 tag 指向、`origin/stable` 包含关系、版本基线及 revision。`prepare` 按 tag 生成 `VERSION` 供所有二进制嵌入，发布成功后仅回写 `stable`，遇到并发版本变更则跳过。原 tag 及其源码归档不变。说明见 `.github/release-tools/README.md`、`DEV_GUIDE.md`；定位：`git log -S'test_only_new_fork_tags_publish_and_sync_stable' -- .github/release-tools/test_release_matrix.py`。
+- **行为不变量**：相同 base version 下 plain release 小于 fork release；只有当前运行版本本身属于 fork channel 时，rollback 才可接受 GitHub 标为 prerelease 的严格 `vX.Y.Z-fork.N`，不得混入 rc/beta 或让 plain upstream channel 跨入 fork；`DOCKERHUB_USERNAME` 只表示登录身份，发布目标由 `DOCKERHUB_NAME`/`DOCKERHUB_IMAGE` 决定；fork release 更新所配置镜像仓库的 rolling tags，不得因 `-fork.N` 后缀跳过 `latest`；Telegram 发布通知中的动态 Markdown 必须完整转义，版本 hashtag 只能包含字母、数字和下划线，并校验 API 返回的 `ok`，不得把发送失败静默记为成功。
+- **当前代码**：`.github/workflows/release.yml`、`.github/release-tools/release_matrix.py`、`.goreleaser.yaml`、`backend/cmd/server/VERSION`、`backend/internal/service/update_service.go`、`backend/internal/repository/github_release_service.go`、`deploy/install.sh`。
+- **测试**：`.github/release-tools/test_release_matrix.py`、`backend/internal/service/update_service_test.go`、`backend/internal/repository/github_release_service_test.go`。
+- **发布矩阵适配**：上游 `0892ef3a9` 的矩阵构建和 dry-run 能力保留；`.github/release-tools/release-images.sh` 读取完整 `DOCKERHUB_IMAGE`，不把仓库路径当登录用户名重复追加 `/sub2api`。本次按维护者决定撤销 `79e237e530c3513961ef084d447ad9404fb73624` 的 Fork rolling tag 禁用规则，保留其镜像路径修复：完整构建为 GHCR 和配置的 DockerHub 仓库发布版本标签并更新 `latest`、主/次版本标签；simple 仅用于手动预演。工作流启用 rolling tags；直接调用脚本仍可用 `PUBLISH_ROLLING_TAGS=false` 禁用，dry-run 不推送。当前变更定位：`git log -S'test_custom_fork_image_preserves_path_and_rolling_tag_setting' -- .github/release-tools/test_release_matrix.py`。运行该目录的 Python unittest、`bash -n .github/release-tools/release-images.sh` 和 `actionlint` 验证；这是维护者内部发布兼容，说明位于 `.github/release-tools/README.md`。
 - **发布缓存去重**：Go 模块下载缓存按 runner OS、实际 Go 版本及依赖文件哈希共享，仅 Linux amd64 任务保存；Go 编译缓存继续按 runner、实际 Go 版本、目标 OS/架构隔离，并按提交增量更新。新键不恢复旧合并缓存，首次运行需重新预热。回归 `test_release_go_caches_share_modules_and_isolate_builds` 验证共享、隔离及单写入者约束；内部说明位于 `.github/release-tools/README.md`。当前变更定位：`git log -S'test_release_go_caches_share_modules_and_isolate_builds' -- .github/release-tools/test_release_matrix.py`。
 - **镜像并行构建**：amd64、arm64 在发布 runner 上并行构建与推送；等待全部任务结束后才发布合并 manifest 和 rolling tags，任一失败即失败退出，成功架构的独立版本标签可能已推送。simple 仍只构建 amd64，dry-run 仅并行生成本地 OCI 归档。回归 `test_image_builds_overlap_and_failures_block_manifests` 验证并行、等待和失败保护；说明位于 `.github/release-tools/README.md`。
 - **CI 测试并行与去重**：`backend-ci.yml` 将 unit/integration 拆为独立 runner 的并行矩阵，失败不取消另一套；共享模块下载缓存仅 unit 写入，编译缓存按实际 Go 版本及 unit/integration/lint 隔离。`make test-unit` 保留全部有效 unit 与公共用例；`make test-integration` 使用 `backend/scripts/integration-tests`，按两种 build tag 的测试文件差分及 Go AST 自动选出集成入口，避免公共用例重复执行，保留同名但不同实现的 TLS 测试、外部测试、fuzz seed、example 与 TestMain。仅删除 `TestUserRepoSortSuiteSmoke` 空测试和 `TestDingTalkOAuthStart_Disabled` 跳过占位测试，真实排序及钉钉断言保留。解析失败或空清单应失败退出；新增集成用例必须自动纳入。内部说明与验证在该目录 `README.md`、`main_test.go`；新增检查名称为 `test (unit)` / `test (integration)`。当前变更定位：`git log -S'integrationPlan' -- backend/scripts/integration-tests/main.go`。
 - **来源提交**：`c6af7d1ce7c5a3962e283aa7dd843e5602fd6e74`、`59af010693739c41834f1f5e16d1c4e564abefb6`、`4a7594f2f756dd6c60cfcbd425509dc94e740cb5`、`5ad3a11a1c46561c82a9a9452d8884bfe6423a54`。
 - **当前变更定位**：运行 `git log -S'forkPart := strings.TrimPrefix' -- backend/internal/service/update_service.go`，可定位同时支持任意连字符后缀与 `-fork.N` revision 比较的兼容提交。
 - **人工合并解决**：合入 `ac18c588c81821b3c4fd4f2c2457dd9a3e341737` 后，独立功能提交保留同 base 下 fork revision 的顺序，并吸收上游对 `-custom` 等普通连字符后缀的解析；VERSION-only 提交只是该策略的派生元数据。
-- **合并审查**：先判断已合并上游是否 bump base version；若已 bump，版本源改为新 base 的 `fork.1`；否则按该 base 已发布的最高 fork revision 递增。发布流水线必须拒绝本地 base 与已合并上游共同基线版本不一致的提交，不得把 registry login 名重新当作镜像 namespace。
+- **合并审查**：上游版本变化时保留新基线，首次使用 `fork.1`；同基线无需提前递增 `VERSION`。不得恢复分支自动打 tag、要求提前提交相同 revision、跳过 Fork tag、回写默认分支或把 registry 登录名当作镜像 namespace。
 - **删除条件**：不主动删除。只有 fork 停止独立发布和更新时才可移除。
 - **聚焦验证**：
 
 ```bash
 (cd backend && go test -tags=unit ./internal/service -run 'Test(UpdateService|CompareVersions)')
 (cd backend && go test ./internal/repository -run '^TestGitHubRelease')
-actionlint .github/workflows/stable-fork-release.yml
+python3.12 -m unittest discover -s .github/release-tools -p 'test_release_matrix.py'
+bash -n .github/release-tools/release-images.sh
+actionlint .github/workflows/release.yml .github/workflows/backend-ci.yml
 ```
 
 ## 5. 提示词审计的数据最小化与授权
@@ -477,7 +476,7 @@ make test-frontend
 git diff --check
 ```
 
-6. 确定合并后的 fork 版本：上游版本变化时使用 `<upstream-version>-fork.1`，否则递增同一 base 已发布的最高 revision。
+6. 确定下次发布 tag：新基线从 `<upstream-version>-fork.1` 开始，否则按同一 base 的连续序号递增。日常合并不自动打 tag。
 7. 重新检查 `baseline..HEAD` 的净行为，删除已经被上游等价吸收且有回归覆盖的条目。
 8. 代码、测试和 `FORK.md` 必须在同一提交同步；公共能力还要同步全部维护语言的用户文档和当前 changelog。
 

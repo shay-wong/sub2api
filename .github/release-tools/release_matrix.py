@@ -18,6 +18,8 @@ FULL_CONFIG = Path('.goreleaser.yaml')
 SIMPLE_CONFIG = Path('.goreleaser.simple.yaml')
 VERSION_FILE = Path('backend/cmd/server/VERSION')
 VERSION_RE = re.compile(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?')
+FORK_TAG_RE = re.compile(r'v([0-9]+\.[0-9]+\.[0-9]+)-fork\.([1-9][0-9]*)')
+UPSTREAM = 'https://github.com/Wei-Shaw/sub2api.git'
 
 
 def config(simple=False):
@@ -50,28 +52,70 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def git(*args):
+    return subprocess.check_output(['git', *args], text=True).strip()
+
+
+def verify_tag(tag, sha):
+    if git('rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}') != sha:
+        raise ValueError('checkout does not match the selected release tag')
+
+
+def check_fork(tag):
+    match = FORK_TAG_RE.fullmatch(tag)
+    if not match:
+        raise ValueError('expected a vX.Y.Z-fork.N tag with N starting at 1')
+    base, number = match[1], int(match[2])
+    sha = git('rev-parse', 'HEAD')
+    verify_tag(tag, sha)
+    git('merge-base', '--is-ancestor', 'HEAD', 'refs/remotes/origin/stable')
+    stable_version = git('show', f'refs/remotes/origin/stable:{VERSION_FILE}')
+    for version in (git('show', f'HEAD:{VERSION_FILE}'), stable_version):
+        current = FORK_TAG_RE.fullmatch('v' + version)
+        if version != base and (not current or current[1] != base or int(current[2]) > number):
+            raise ValueError(f'{tag} is incompatible with VERSION {version}')
+
+    # A failed tag occupies its number, but a stray .99 must not block .3.
+    tags = git('tag', '--list', f'v{base}-fork.*').splitlines()
+    revisions = {int(m[2]) for name in tags if (m := FORK_TAG_RE.fullmatch(name))}
+    latest = 0
+    while latest + 1 in revisions:
+        latest += 1
+    if latest != number:
+        raise ValueError(f'{tag} is not the next fork revision for v{base}')
+    if f'v{stable_version}' in tags:
+        git('merge-base', '--is-ancestor', f'refs/tags/v{stable_version}^{{commit}}', 'HEAD')
+
+    git('fetch', '--no-tags', UPSTREAM, 'main')
+    merged = git('merge-base', 'HEAD', 'FETCH_HEAD')
+    if git('show', f'{merged}:{VERSION_FILE}') != base:
+        raise ValueError(f'{tag} does not match the merged upstream version')
+    git('ls-remote', '--exit-code', '--tags', '--refs', UPSTREAM, f'refs/tags/v{base}')
+    return sha
+
+
 def plan(args):
-    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     if args.dry_run:
+        sha = git('rev-parse', 'HEAD')
         version = VERSION_FILE.read_text().strip()
         tag = 'v' + version
+    elif args.fork:
+        tag = args.ref
+        sha = check_fork(tag)
+        version = tag.removeprefix('v')
     else:
+        sha = git('rev-parse', 'HEAD')
         tag = args.ref
         version = tag.removeprefix('v')
         if not tag.startswith('v') or not VERSION_RE.fullmatch(version):
             raise ValueError('publishing requires a v-prefixed release version tag')
-        tagged_sha = subprocess.check_output(['git', 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}'], text=True).strip()
-        if sha != tagged_sha:
-            raise ValueError('checkout does not match the selected release tag')
+        verify_tag(tag, sha)
         committed = VERSION_FILE.read_text().strip()
         if committed != version:
             # Source builds of the tag (go build, archives, Docker builds without .git)
             # embed this file, so the tagged commit itself must carry the new version.
-            message = (f'{VERSION_FILE} at {tag} is {committed!r}, expected {version!r}; '
-                       'commit the VERSION bump first, then tag that commit')
-            if not args.allow_version_mismatch:
-                raise ValueError(message)
-            print(f'::warning::{message}')
+            raise ValueError(f'{VERSION_FILE} at {tag} is {committed!r}, expected {version!r}; '
+                             'commit the VERSION bump first, then tag that commit')
     if not VERSION_RE.fullmatch(version):
         raise ValueError('invalid VERSION')
     VERSION_FILE.write_text(version + '\n')
@@ -170,8 +214,11 @@ def main():
     p.add_argument('--ref', required=True)
     p.add_argument('--simple', action='store_true')
     p.add_argument('--dry-run', action='store_true')
-    p.add_argument('--allow-version-mismatch', action='store_true')
+    p.add_argument('--fork', action='store_true')
     p.set_defaults(run=plan)
+    p = commands.add_parser('check-fork')
+    p.add_argument('--ref', required=True)
+    p.set_defaults(run=lambda args: check_fork(args.ref))
     p = commands.add_parser('config')
     p.add_argument('mode', choices=['build', 'publish'])
     p.add_argument('--goos')
