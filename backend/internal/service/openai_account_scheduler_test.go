@@ -2729,7 +2729,7 @@ func TestDefaultOpenAIAccountScheduler_TryFallbackToWeightedStickyAttachesSelect
 			}
 			scheduler := &defaultOpenAIAccountScheduler{service: svc}
 
-			selection, err := scheduler.tryFallbackToWeightedSticky(ctx, OpenAIAccountScheduleRequest{
+			selection, err := scheduler.tryFallbackToWeightedSticky(ctx, &OpenAIAccountScheduleRequest{
 				GroupID:                 &groupID,
 				Platform:                PlatformOpenAI,
 				StickyWeighted:          true,

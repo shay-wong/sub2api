@@ -162,7 +162,9 @@ type antigravityCompatStreamSession struct {
 	processor                   *antigravity.StreamingProcessor
 	adapter                     antigravityCompatStreamAdapter
 	writer                      *antigravityClientWriter
+	counters                    geminiUsageCounters
 	usage                       *ClaudeUsage
+	cumulativeUsage             *ClaudeUsage
 	pendingEvents               []apicompat.AnthropicStreamEvent
 	firstTokenMs                *int
 	startTime                   time.Time
@@ -195,6 +197,11 @@ func newAntigravityCompatStreamSession(
 }
 
 func (s *antigravityCompatStreamSession) consume(line string) error {
+	if payload, ok := extractOpenAISSEDataLine(line); ok {
+		if observed := s.counters.observeEnvelope([]byte(payload)); observed != nil {
+			s.cumulativeUsage = observed
+		}
+	}
 	claudeEvents, err := s.processor.ProcessLine(strings.TrimRight(line, "\r\n"))
 	if err != nil {
 		return err
@@ -226,6 +233,9 @@ func (s *antigravityCompatStreamSession) finish() (*antigravityStreamResult, err
 	if err := s.consumeClaudeEvents(finalEvents); err != nil {
 		return s.result(s.writer.Disconnected()), err
 	}
+	if s.cumulativeUsage != nil {
+		*s.usage = *s.cumulativeUsage
+	}
 	if s.c != nil && s.usage != nil {
 		UpdateOpsCyberPolicyUsage(s.c, s.usage.InputTokens+s.usage.CacheCreationInputTokens+s.usage.CacheReadInputTokens, s.usage.OutputTokens)
 	}
@@ -245,6 +255,9 @@ func (s *antigravityCompatStreamSession) finish() (*antigravityStreamResult, err
 func (s *antigravityCompatStreamSession) collectResult(clientDisconnect bool) *antigravityStreamResult {
 	_, usage := s.processor.Finish()
 	mergeAntigravityCompatUsage(s.usage, usage)
+	if s.cumulativeUsage != nil {
+		*s.usage = *s.cumulativeUsage
+	}
 	return s.result(clientDisconnect)
 }
 
@@ -279,6 +292,12 @@ func (s *antigravityCompatStreamSession) consumeClaudeData(eventType, payload st
 	}
 	if event.Type == "" {
 		event.Type = eventType
+	}
+	if s.cumulativeUsage != nil && event.Type == "message_delta" && event.Usage != nil {
+		event.Usage.InputTokens = s.cumulativeUsage.InputTokens
+		event.Usage.OutputTokens = s.cumulativeUsage.OutputTokens
+		event.Usage.CacheReadInputTokens = s.cumulativeUsage.CacheReadInputTokens
+		event.Usage.CacheCreationInputTokens = s.cumulativeUsage.CacheCreationInputTokens
 	}
 	if event.Usage != nil {
 		mergeAnthropicUsage(s.usage, *event.Usage)

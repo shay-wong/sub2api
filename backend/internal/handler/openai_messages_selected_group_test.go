@@ -193,7 +193,6 @@ func TestMessagesSelectedGroupPolicyClearsUnsupportedTargets(t *testing.T) {
 		{name: "missing fallback snapshot", missingGroup: true},
 		{name: "native CN", platform: service.PlatformKimi},
 		{name: "native Grok", platform: service.PlatformGrok},
-		{name: "composite CN", platform: service.PlatformComposite, resolvedTarget: service.PlatformKimi},
 		{name: "composite Grok", platform: service.PlatformComposite, resolvedTarget: service.PlatformGrok},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,5 +222,34 @@ func TestMessagesSelectedGroupPolicyClearsUnsupportedTargets(t *testing.T) {
 			require.False(t, changed)
 			require.Equal(t, converted, got)
 		})
+	}
+}
+
+// v0.2.33 applies reasoning policies to CN targets inside composite groups.
+// Still resolve the selected group, not the original API key or stale context.
+func TestMessagesSelectedGroupPolicyCompositeCN(t *testing.T) {
+	for _, deny := range []bool{false, true} {
+		primary := &service.Group{ID: 9630, Platform: service.PlatformOpenAI,
+			ReasoningEffortMappings: []service.ReasoningEffortMapping{{From: "high", To: "deny"}}}
+		selected := &service.Group{ID: 9631, Platform: service.PlatformComposite}
+		if deny {
+			selected.ReasoningEffortMappings = []service.ReasoningEffortMapping{{From: "high", To: "deny"}}
+		}
+		selection := &service.AccountSelectionResult{GroupID: &selected.ID, Group: selected}
+		ctx := service.WithOpenAIReasoningEffortPolicy(context.Background(), "", primary.ReasoningEffortMappings, "")
+		ctx = service.WithResolvedTargetPlatform(ctx, service.PlatformKimi)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)
+		body := []byte(`{"model":"kimi-k2.6","output_config":{"effort":"high"}}`)
+		bindOpenAIReasoningEffortPolicyForMessagesRequest(c, &service.APIKey{Group: primary}, selection, body)
+		converted := []byte(`{"model":"kimi-k2.6","reasoning":{"effort":"high"}}`)
+		got, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(c.Request.Context(), converted)
+		if deny {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+			require.False(t, changed)
+			require.Equal(t, converted, got)
+		}
 	}
 }

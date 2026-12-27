@@ -26,8 +26,8 @@ func TestOpenAIIngressPathsUseEffectiveReasoningPolicy(t *testing.T) {
 		{
 			file:                 "openai_gateway_handler.go",
 			method:               "Responses",
-			helperCalls:          []string{"bindRequestedReasoningEffort", "ApplyEffectiveOpenAIReasoningEffortPolicy"},
-			forbiddenHelperCalls: []string{"applyOpenAIReasoningEffortPolicyForRequest"},
+			helperCalls:          []string{"bindRequestedReasoningEffortWithFields", "ApplyEffectiveOpenAIReasoningEffortPolicy"},
+			forbiddenHelperCalls: []string{"applyOpenAIReasoningEffortPolicyForRequest", "applyOpenAIReasoningEffortPolicyForRequestWithFields"},
 		},
 		{
 			file:   "openai_gateway_handler.go",
