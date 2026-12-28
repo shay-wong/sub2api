@@ -1288,6 +1288,16 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 		persistOpenAI429PlanType(ctx, s.accountRepo, account, responseBody)
 		s.persistOpenAICodexSnapshot(ctx, account, headers)
 		notifyOpenAIAutoReset(account.ID)
+		if isOpenAIOAuthAccount(account) {
+			if disposition, until := classifyOpenAIOAuth429(headers, responseBody); disposition == openAIOAuth429RouteRateLimit {
+				if until == nil {
+					s.apply429FallbackRateLimit(ctx, account, "route_rate_limit_exceeded")
+				} else {
+					s.extend429RateLimit(ctx, account, *until, "429")
+				}
+				return
+			}
+		}
 		if resetAt := s.calculateOpenAI429ResetTime(headers); resetAt != nil {
 			s.notifyAccountSchedulingBlocked(account, *resetAt, "429")
 			if err := s.accountRepo.SetRateLimited(ctx, account.ID, *resetAt); err != nil {
@@ -1407,8 +1417,12 @@ func (s *RateLimitService) apply429FallbackRateLimit(ctx context.Context, accoun
 
 	resetAt := time.Now().Add(cooldown)
 	slog.Warn("rate_limit_429_fallback_used", "account_id", account.ID, "platform", account.Platform, "reason", reason, "using_default", cooldown.String())
-	s.notifyAccountSchedulingBlocked(account, resetAt, "429_fallback")
-	// 兜底时长只是猜测，不得缩短并发请求已写入的明确重置时间。
+	s.extend429RateLimit(ctx, account, resetAt, "429_fallback")
+}
+
+// 短时路由限流和兜底冷却不得缩短并发请求已写入的配额重置时间。
+func (s *RateLimitService) extend429RateLimit(ctx context.Context, account *Account, resetAt time.Time, reason string) {
+	s.notifyAccountSchedulingBlocked(account, resetAt, reason)
 	setRateLimited := s.accountRepo.SetRateLimited
 	if extender, ok := s.accountRepo.(ollamaCloudUsageRateLimitExtender); ok {
 		setRateLimited = extender.SetRateLimitedIfLater

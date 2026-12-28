@@ -61,6 +61,86 @@ func TestOpenAI429FastPath_KeepsOAuthAccountSchedulableDuringRetryWindow(t *test
 	require.WithinDuration(t, time.Now().Add(openAIOAuth429RetryWindow), svc.openAIOAuth429RetryDeadline(setupTokenAccount), time.Second)
 }
 
+func TestOpenAIOAuth429_RouteRateLimitCooldown(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	body := []byte(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+	for _, tc := range []struct {
+		name             string
+		headers          http.Header
+		modelRule        bool
+		fallbackDisabled bool
+		want             time.Duration
+	}{
+		{name: "no hint uses default", want: 5 * time.Second},
+		{name: "no hint and fallback disabled", fallbackDisabled: true},
+		{name: "short retry after", headers: http.Header{"Retry-After": {"1"}}, want: time.Second},
+		{name: "retry after without fallback", headers: http.Header{"Retry-After": {"15"}}, fallbackDisabled: true, want: 15 * time.Second},
+		{name: "bounded retry after", headers: http.Header{"Retry-After": {"999999"}}, want: 2 * time.Hour},
+		{name: "quota reset takes precedence", headers: http.Header{
+			"Retry-After": {"3"}, "X-Codex-Primary-Used-Percent": {"100"},
+			"X-Codex-Primary-Reset-After-Seconds": {"604800"}, "X-Codex-Primary-Window-Minutes": {"10080"},
+		}, want: 7 * 24 * time.Hour},
+		{name: "model rule overrides retry after", headers: http.Header{"Retry-After": {"3"}}, modelRule: true, want: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &oauth429RateLimitRepo{}
+			limits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+			if tc.fallbackDisabled {
+				settings := newMockSettingRepo()
+				settings.data[SettingKeyRateLimit429CooldownSettings] = `{"enabled":false,"cooldown_seconds":12}`
+				limits.SetSettingService(NewSettingService(settings, &config.Config{}))
+			}
+			svc := &OpenAIGatewayService{rateLimitService: limits}
+			limits.SetAccountRuntimeBlocker(svc)
+			account := &Account{ID: 428, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+			if tc.modelRule {
+				account.Credentials = map[string]any{
+					"temp_unschedulable_enabled": true,
+					"temp_unschedulable_rules": []any{map[string]any{
+						"error_code": 429, "keywords": []any{"route_rate_limit_exceeded"},
+						"scope": TempUnschedScopeModel, "duration_minutes": 1,
+					}},
+				}
+			}
+
+			start := time.Now()
+			disabled := svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, tc.headers, body, model)
+			require.False(t, svc.ShouldRetryOpenAIOAuth429(account, tc.headers, body))
+			if tc.want == 0 {
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				require.Zero(t, repo.setRateLimitedCalls)
+				return
+			}
+			if tc.modelRule {
+				require.True(t, disabled)
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				require.Zero(t, repo.setRateLimitedCalls)
+				require.Equal(t, model, repo.lastModelRateLimitKey)
+				require.WithinDuration(t, start.Add(tc.want), repo.lastModelRateLimitedUntil, time.Second)
+				return
+			}
+			require.Equal(t, 1, repo.setRateLimitedCalls)
+			require.WithinDuration(t, start.Add(tc.want), repo.lastRateLimitedUntil, time.Second)
+			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+		})
+	}
+}
+
+func TestOpenAIOAuth429_RouteRateLimitPreservesLongerCooldown(t *testing.T) {
+	// 在途请求持有旧快照，不能用刚收到的短 Retry-After 覆盖已写入的长冷却。
+	account := Account{ID: 429, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	stale := account
+	until := time.Now().Add(24 * time.Hour)
+	account.RateLimitResetAt = &until
+	repo := &usageLimitStateRepo{account: &account}
+	limits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+
+	limits.HandleUpstreamError(context.Background(), &stale, http.StatusTooManyRequests,
+		http.Header{"Retry-After": {"3"}}, []byte(`{"error":{"code":"route_rate_limit_exceeded"}}`))
+
+	require.Equal(t, &until, account.RateLimitResetAt)
+}
+
 func TestOpenAI429FastPath_BlocksOAuthOnlyAfterRetryWindow(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	account := &Account{ID: 420, Platform: PlatformOpenAI, Type: AccountTypeOAuth}

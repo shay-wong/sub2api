@@ -208,6 +208,9 @@ actionlint .github/workflows/release.yml .github/workflows/backend-ci.yml
 
 ## 7. OpenAI/Codex 协议、故障转移与账号状态正确性
 
+- **OpenAI OAuth 路由限流**（`等待上游吸收`）：结构化 `route_rate_limit_exceeded` 429 不进入同账号重试窗口，仍受已有换号上限约束。优先保留命中的模型级临时不可调度规则；未命中规则且无明确配额耗尽信号时，按有效 `Retry-After` 暂停账号（上限 7200 秒），否则沿用可关闭的 429 兜底（默认 5 秒）。合并时不得将普通 429 或 API Key 账号一并改为此策略；上游等价覆盖这些行为及回归后再移除。
+- **路由限流验证**：实现位于 `backend/internal/service/openai_account_runtime_block_fastpath.go` 和同目录 `ratelimit_service.go`；回归见 `backend/internal/handler/openai_stream_usage_limit_failover_test.go`、`backend/internal/service/openai_account_runtime_block_fastpath_test.go`。在 backend 执行 `go test -tags=unit ./internal/handler ./internal/service -run '^Test(OpenAIMessagesUsageLimitFailover|OpenAIResponsesRouteRateLimitFailover|OpenAIOAuth429_RouteRateLimit.*)$'`。本次修复定位：`git log -S'openAIOAuth429RouteRateLimit' -- backend/internal/service/openai_account_runtime_block_fastpath.go`。用户说明见 `README.md`、`README_CN.md`、`README_JA.md` 的速率限制条目及 `CHANGELOG.md` 未发布段。
+
 - **Anthropic 流中的工具名**：Chat 和 Responses 在解析完整 SSE 事件后恢复跨帧拆开的工具名，包括多行 `data`、从 `event` 字段取得类型以及末帧缺少空行的情况。实现位于 `backend/internal/service/gateway_forward_compat_stream.go`，可用 `git log -S'TestAnthropicCompatRestoresSplitToolNameAcrossMultilineFrames' -- backend/internal/service/gateway_forward_compat_stream_fork_test.go` 定位适配提交。
 
 - **Ultra Fast 能力降级**（`等待上游吸收`）：参考 [PR #8165](https://github.com/Wei-Shaw/sub2api/pull/8165) 的账号能力思路，未全量合入其 Cyber、白名单或调度扩展。客户端显式 Ultra 与分组强制 Ultra 都在转发前按最终上游模型和实际凭据判断：Pro 200 仅允许 GPT-6.2 Sol；Pro 500 允许 GPT-6 Astra、GPT-6.1 Sol、GPT-6.2 Sol/Astra；workspace 或未知套餐须有同模型上游 `service_tiers` 的 `ultrafast` 授权，不能借用其他模型的能力；其他已知无权益套餐降为 Fast。API Key 不套用订阅 SKU 规则，shadow 按母账号凭据判定。不支持时自动改发 `priority`，不筛除账号、不拒绝整个请求；分组强制 Ultra 遇到模型本身不支持时，也在未开启强制 Fast 的情况下使用 Fast。
