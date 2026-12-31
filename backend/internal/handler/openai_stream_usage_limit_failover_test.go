@@ -22,10 +22,31 @@ func usageLimitOAuthAccounts(count int) []service.Account {
 	return accounts
 }
 
+func routeLimitHTTPResponse() *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)),
+	}
+}
+
+func TestOpenAIResponsesRouteRateLimitFailover(t *testing.T) {
+	upstream := newAstraProCapturedUpstream(routeLimitHTTPResponse(), astra200())
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	c, rec := newAstraProFailoverContext(t, `{"model":"gpt-6.3-astra","stream":false,"input":"hello"}`)
+
+	handler.Responses(c)
+
+	_, ids, _ := upstream.snapshot()
+	require.Equal(t, []int64{1, 2}, ids)
+	require.Equal(t, http.StatusOK, rec.Code)
+}
+
 func TestOpenAIMessagesUsageLimitFailover(t *testing.T) {
 	const (
 		streamUsageLimit = `data: {"type":"response.failed","response":{"status":"failed","error":{"code":"usage_limit_reached","message":"The usage limit has been reached"}}}` + "\n\n"
 		httpUsageLimit   = `{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`
+		streamRouteLimit = `data: {"type":"response.failed","response":{"status":"failed","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}}` + "\n\n"
 	)
 	streamFailure := func(frame string) func() *http.Response {
 		return func() *http.Response {
@@ -55,6 +76,14 @@ func TestOpenAIMessagesUsageLimitFailover(t *testing.T) {
 		{
 			name: "http usage limit without reset switches immediately", accounts: 2, failures: 1,
 			failure: httpFailure, wantHits: []int64{9201, 9202},
+		},
+		{
+			name: "http route rate limit switches immediately", accounts: 2, failures: 1,
+			failure: routeLimitHTTPResponse, wantHits: []int64{9201, 9202},
+		},
+		{
+			name: "stream route rate limit switches immediately", accounts: 2, failures: 1,
+			failure: streamFailure(streamRouteLimit), wantHits: []int64{9201, 9202},
 		},
 		{
 			name: "ordinary stream rate limit still retries the same account", accounts: 2, failures: 1,

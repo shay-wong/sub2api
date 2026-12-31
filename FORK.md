@@ -18,10 +18,10 @@
 | Fork 分支 | `stable` |
 | 权威上游 | `upstream` -> `git@github.com:Wei-Shaw/sub2api.git` |
 | 上游默认分支 | `main` |
-| 已合并上游提交 / 比较基线 | `998890b2d8841464191cea06a297b27d39adb2f6` |
-| 当前比较范围 | `998890b2d8841464191cea06a297b27d39adb2f6..HEAD` |
+| 已合并上游提交 / 比较基线 | `73c6954c498473e98a166d2143d5653dae8458d3` |
+| 当前比较范围 | `73c6954c498473e98a166d2143d5653dae8458d3..HEAD` |
 
-`upstream/main` 是移动目标。最近一次合入上游的 Fork parent 为 `359839df1c3f08afc4578ec9521ad3068f399467`，上游 parent 为上表基线，共同祖先为 `eb78a3370021d777dba47b3c5774e8165c49eea3`，合入 33 个上游提交。
+`upstream/main` 是移动目标。最近一次合入上游的 Fork parent 为 `06fdf81622664e124234927f3b8fe79142b711a3`，上游 parent 为上表基线，共同祖先为 `efc24fdc0bc22376cb0c5652960c4637269155b9`，合入 46 个上游提交。
 
 [PR #8622](https://github.com/Wei-Shaw/sub2api/pull/8622) 的 `b2a695d617d490242a39b5f245cf2a50ae5d9993` 已包含于本次上游基线，不再作为待吸收 Fork 能力。生产实现与上游相同，保留提前合入时补充的转义名称与零分配预检回归；不重复注册 normalizer，也不回退 Fork 的选后推理策略。
 
@@ -31,10 +31,9 @@
 | --- | --- |
 | 权威上游版本源 | 上游父提交中的 `backend/cmd/server/VERSION` |
 | Fork 发布版本源 | 新推送的 `vX.Y.Z-fork.N` tag，去掉前缀 `v` |
-| 当前上游版本 | `0.2.32`（上游 `v0.2.32` 指向上表基线） |
-| 已发布版本与文件 | 本次核对时 `backend/cmd/server/VERSION` 为 `0.2.32-fork.1` |
-| 已占用未发布 | `v0.2.32-fork.2` 在旧流程校验失败，不移动或复用 |
-| 下次发布候选 | `v0.2.32-fork.3`，打 tag 前再次检查远端 |
+| 当前上游版本 | `0.2.34`（上游 `v0.2.34` 指向上表基线） |
+| 最近已发布 Fork 标签与当前文件 | `v0.2.33-fork.1`；当前 `backend/cmd/server/VERSION` 为 `0.2.34`（尚未发布） |
+| 下次发布候选 | 新基线为 `v0.2.34-fork.1`，打 tag 前再次检查远端 |
 
 仅发布 `<upstream-version>-fork.<N>`。上游版本变化时从 `fork.1` 开始，同一基线按连续序号递增，失败的 tag 仍占号。tag、源码和 `stable` 的基础版本必须匹配已合入上游共同基线的版本，并验证对应上游稳定 tag，不能取远端尚未合入的最新版。
 
@@ -209,6 +208,9 @@ actionlint .github/workflows/release.yml .github/workflows/backend-ci.yml
 
 ## 7. OpenAI/Codex 协议、故障转移与账号状态正确性
 
+- **OpenAI OAuth 路由限流**（`等待上游吸收`）：结构化 `route_rate_limit_exceeded` 429 不进入同账号重试窗口，仍受已有换号上限约束。优先保留命中的模型级临时不可调度规则；未命中规则且无明确配额耗尽信号时，按有效 `Retry-After` 暂停账号（上限 7200 秒），否则沿用可关闭的 429 兜底（默认 5 秒）。合并时不得将普通 429 或 API Key 账号一并改为此策略；上游等价覆盖这些行为及回归后再移除。
+- **路由限流验证**：实现位于 `backend/internal/service/openai_account_runtime_block_fastpath.go` 和同目录 `ratelimit_service.go`；回归见 `backend/internal/handler/openai_stream_usage_limit_failover_test.go`、`backend/internal/service/openai_account_runtime_block_fastpath_test.go`。在 backend 执行 `go test -tags=unit ./internal/handler ./internal/service -run '^Test(OpenAIMessagesUsageLimitFailover|OpenAIResponsesRouteRateLimitFailover|OpenAIOAuth429_RouteRateLimit.*)$'`。本次修复定位：`git log -S'openAIOAuth429RouteRateLimit' -- backend/internal/service/openai_account_runtime_block_fastpath.go`。用户说明见 `README.md`、`README_CN.md`、`README_JA.md` 的速率限制条目及 `CHANGELOG.md` 未发布段。
+
 - **Anthropic 流中的工具名**：Chat 和 Responses 在解析完整 SSE 事件后恢复跨帧拆开的工具名，包括多行 `data`、从 `event` 字段取得类型以及末帧缺少空行的情况。实现位于 `backend/internal/service/gateway_forward_compat_stream.go`，可用 `git log -S'TestAnthropicCompatRestoresSplitToolNameAcrossMultilineFrames' -- backend/internal/service/gateway_forward_compat_stream_fork_test.go` 定位适配提交。
 
 - **Ultra Fast 能力降级**（`等待上游吸收`）：参考 [PR #8165](https://github.com/Wei-Shaw/sub2api/pull/8165) 的账号能力思路，未全量合入其 Cyber、白名单或调度扩展。客户端显式 Ultra 与分组强制 Ultra 都在转发前按最终上游模型和实际凭据判断：Pro 200 仅允许 GPT-6.2 Sol；Pro 500 允许 GPT-6 Astra、GPT-6.1 Sol、GPT-6.2 Sol/Astra；workspace 或未知套餐须有同模型上游 `service_tiers` 的 `ultrafast` 授权，不能借用其他模型的能力；其他已知无权益套餐降为 Fast。API Key 不套用订阅 SKU 规则，shadow 按母账号凭据判定。不支持时自动改发 `priority`，不筛除账号、不拒绝整个请求；分组强制 Ultra 遇到模型本身不支持时，也在未开启强制 Fast 的情况下使用 Fast。
@@ -241,7 +243,7 @@ actionlint .github/workflows/release.yml .github/workflows/backend-ci.yml
 - **限额错误不变量**：选定分组后的二次计费检查遇到 subscription 日、周、月用量耗尽时，必须保持 HTTP 429 和 `rate_limit_exceeded`，不得降级为 403；认证前置路径继续使用既有 `USAGE_LIMIT_EXCEEDED` 协议。
 - **限额错误映射**：代码位于 `backend/internal/handler/gateway_handler.go`，由 `backend/internal/handler/endpoint.go` 等入口共用；回归测试位于 `backend/internal/handler/gateway_handler_billing_error_test.go`；用户文档为 `README.md`、`README_CN.md`、`README_JA.md`。
 - **当前修复定位**：提交后运行 `git log -S'pkgerrors.IsTooManyRequests' -- backend/internal/handler/gateway_handler.go`、`git log -S'FixedRequestModel string' -- backend/internal/service/openai_ws_forwarder.go` 与 `git log -S'acceptedTurnStartedAt.Swap(nil)' -- backend/internal/service/openai_ws_v2_passthrough_adapter.go`。
-- **当前基线审查**：当前上游基线 `fdf9751c1223a74a7153e537c6d9d1fb14ee9cad` 已包含 `f1aadd48d`，让 OpenAI OAuth 上游配额耗尽 429 暂停账号，但仍未覆盖 subscription 日、周、月限额的通用 429 映射；fork 继续通过 `pkgerrors.IsTooManyRequests` 保持该协议。
+- **当前基线审查**：上表基线已包含 `f1aadd48d`，让 OpenAI OAuth 上游配额耗尽 429 暂停账号，但仍未覆盖 subscription 日、周、月限额的通用 429 映射；fork 继续通过 `pkgerrors.IsTooManyRequests` 保持该协议。
 - **当前代码**：`backend/internal/service/openai_codex_transform.go`、`backend/internal/service/openai_agent_identity.go`、`backend/internal/service/openai_privacy_service.go`、`backend/internal/util/httputil/httputil.go`、`backend/internal/handler/openai_alpha_search.go`、`backend/internal/service/openai_alpha_search.go`、`backend/internal/service/openai_account_scheduler.go`、`backend/internal/service/openai_proxy_stream_circuit.go`、`backend/internal/service/openai_account_runtime_block_fastpath.go`、`backend/internal/service/openai_quota_service.go`、`backend/internal/handler/admin/openai_oauth_handler.go`、`backend/internal/service/gateway_service.go`、`backend/internal/service/openai_gateway_forward.go`、`backend/internal/service/openai_ws_v2/passthrough_relay.go`、`backend/internal/service/openai_ws_v2_passthrough_adapter.go`、`backend/internal/handler/openai_gateway_handler.go`、`frontend/src/components/account/OpenAIQuotaResetCell.vue`、`frontend/src/views/admin/AccountsView.vue`、`frontend/src/utils/openaiEndpointCapabilities.ts`。
 - **测试**：`backend/internal/service/openai_codex_transform_test.go`、`backend/internal/service/openai_agent_identity_compat_test.go`、`backend/internal/service/openai_privacy_retry_test.go`、`backend/internal/util/httputil/httputil_test.go`、`backend/internal/handler/openai_alpha_search_test.go`、`backend/internal/service/openai_alpha_search_test.go`、`backend/internal/service/openai_account_scheduler_test.go`、`backend/internal/service/openai_quota_spark_window_test.go`、`backend/internal/service/openai_proxy_stream_circuit_test.go`、`backend/internal/service/openai_account_runtime_block_fastpath_test.go`、`backend/internal/service/openai_ws_v2/passthrough_relay_test.go`、`backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go`、`backend/internal/handler/openai_gateway_handler_test.go`、`frontend/src/components/account/__tests__/OpenAIQuotaResetCell.spark_shadow.spec.ts`、`frontend/src/views/admin/__tests__/AccountsView.batchTest.spec.ts`。
 - **来源提交**：`2dcbd49c92b5affe47c6c7c423650271a50f8209`、`6ed8c0cfb516748d6bffa8a06b5a0586f6e4f3fc`、`16c1da45175d910ae03ca030933eba2286e37b20`、`fc56b7d78728b83fd4cd47dedddbbc055b34040b`、`fea2f5b59dd508df6838074962795d7fc3083a9e`、`83b22ecd2145efb46dae5a5e721f26e4c38a3031`、`e7e0d5a2cfd28940b7eb5f631eb3d7abaacaaf63`、`bfe241b37f5da9d7435506653acf731519718fa4`、`86b122c09c0595fa0cbf6d2cc813fe9a2cda0edf`。
