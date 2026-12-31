@@ -3423,8 +3423,9 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 				return
 			}
 		}
-		// OpenAI 自动透传会绕过常规模型改写，测试/模型列表也应回落到默认模型集。
-		if account.ShouldUseOpenAIResponsesPassthrough() {
+		// 实际 Responses 透传且未开启账号模型筛选时回落到默认列表。
+		// 强制 Chat Completions 与启用透传模型筛选的账号均保留配置的模型列表。
+		if account.ShouldUseOpenAIResponsesPassthrough() && !account.IsOpenAIPassthroughModelFilterEnabled() {
 			response.Success(c, openai.DefaultModels)
 			return
 		}
@@ -3435,18 +3436,38 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 			return
 		}
 
-		// Return mapped models
-		var models []openai.Model
-		for requestedModel := range mapping {
-			var found bool
-			for _, dm := range openai.DefaultModels {
-				if dm.ID == requestedModel {
-					models = append(models, dm)
-					found = true
-					break
-				}
+		defaultByID := make(map[string]openai.Model, len(openai.DefaultModels))
+		for _, dm := range openai.DefaultModels {
+			defaultByID[dm.ID] = dm
+		}
+
+		requestedModels := make([]string, 0, len(mapping))
+		for rawModel := range mapping {
+			requestedModel := strings.TrimSpace(rawModel)
+			if requestedModel == "" || strings.Contains(requestedModel, "*") {
+				continue
 			}
-			if !found {
+			if !account.IsModelSupported(requestedModel) {
+				continue
+			}
+			requestedModels = append(requestedModels, requestedModel)
+		}
+		if len(requestedModels) == 0 {
+			response.Success(c, openai.DefaultModels)
+			return
+		}
+		sort.Strings(requestedModels)
+
+		models := make([]openai.Model, 0, len(requestedModels))
+		seen := make(map[string]struct{}, len(requestedModels))
+		for _, requestedModel := range requestedModels {
+			if _, exists := seen[requestedModel]; exists {
+				continue
+			}
+			seen[requestedModel] = struct{}{}
+			if dm, found := defaultByID[requestedModel]; found {
+				models = append(models, dm)
+			} else {
 				models = append(models, openai.Model{
 					ID:          requestedModel,
 					Object:      "model",
